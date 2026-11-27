@@ -1,0 +1,10 @@
+cluster_id	size	top_words	representative_document_ids	dominant_category	experiment_id	run_id
+0	214	ai, tech, intelligence, artificial, companies, artificial intelligence, data, meta, agents, company	N5124, N2687	tecnologia_ia (42.5%)	U0320_K09	a16cdf3583cafcba
+1	654	brain, cancer, way, just, ancient, human, earth, disease, cells, blood	N3338, N2926	ciencia (58.3%)	U0320_K09	a16cdf3583cafcba
+2	559	league, game, win, season, team, huang, nvidia, nfl, vs, football	N1473, N3857	deportes (74.2%)	U0320_K09	a16cdf3583cafcba
+3	294	uk, government, party, burnham, reform, labour, eu, minister, public, brexit	N0234, N2789	politica (35.7%)	U0320_K09	a16cdf3583cafcba
+4	123	climate, cop31, change, climate change, summit, global, talks, turkey, cop31 climate, countries	N3500, N5771	medio_ambiente (61.0%)	U0320_K09	a16cdf3583cafcba
+5	192	trump, president, donald, donald trump, administration, trump administration, house, war, ukraine, white	N4994, N4711	politica (39.1%)	U0320_K09	a16cdf3583cafcba
+6	2047	space, children, india, man, power, data, court, best, bank, home	N6127, N4705	economia (15.0%)	U0320_K09	a16cdf3583cafcba
+7	424	film, music, movie, album, love, life, actor, story, song, singer	N6300, N4348	cultura_espectaculos (78.1%)	U0320_K09	a16cdf3583cafcba
+8	137	health, covid, covid 19, public, care, countries, global, services, mental, public health	N3423, N3422	salud (70.1%)	U0320_K09	a16cdf3583cafcba

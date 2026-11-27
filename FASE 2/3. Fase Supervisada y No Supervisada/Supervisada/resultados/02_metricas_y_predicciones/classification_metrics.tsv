@@ -1,4 +1,5 @@
-experiment_id	model	split	accuracy	macro_precision	macro_recall	macro_f1
-C100	MultinomialNB	dev	0.7229	0.7113	0.7067	0.707
-C110	LogisticRegression	dev	0.7319	0.7271	0.7113	0.7149
-C238	LinearSVC	dev	0.743	0.7321	0.7268	0.727
+experiment_id	model	model_family	split	run_id	accuracy	macro_precision	macro_recall	macro_f1	selected_experiment_id
+C1586	MultinomialNB	MultinomialNB	dev	9c0a2ad576eee668	0.7208835341365462	0.710160428544449	0.6989828921209843	0.6996094824633625	
+C1590	LogisticRegression	LogisticRegression	dev	9c0a2ad576eee668	0.7429718875502008	0.7379374564571018	0.7229973230267001	0.7267323268458847	
+C1582	LinearSVC	LinearSVC	dev	9c0a2ad576eee668	0.7409638554216867	0.7303607912664367	0.7233784165549715	0.7234064247392185	
+test	LogisticRegression	LogisticRegression	test	9c0a2ad576eee668	0.7198795180722891	0.70525474916956	0.7004358778359228	0.6998910958705309	C1590

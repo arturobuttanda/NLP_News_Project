@@ -1,0 +1,62 @@
+{
+  "N0763": {
+    "gold_label": "ciencia",
+    "predicted_label": "salud",
+    "posible_causa": "La noticia describe investigación sobre células cancerosas, tumores y resistencia a tratamientos. Combina ciencia básica y salud; cancer figura entre los términos que favorecen la predicción. La etiqueta RSS ciencia y la predicción salud representan dos enfoques plausibles del mismo contenido. Es una confusión entre categorías próximas, sin evidencia suficiente para atribuirla a un hiperparámetro concreto."
+  },
+  "N1741": {
+    "gold_label": "cultura_espectaculos",
+    "predicted_label": "sociedad",
+    "posible_causa": "La presencia de Lee Child y de libros explica la categoría cultural, pero la mayor parte de la descripción trata alfabetización, prisiones y rehabilitación. Los términos programme y staff y las referencias territoriales favorecen sociedad en este modelo. El foco social de la intervención compite con su componente literario; la referencia de etiqueta única simplifica una noticia de varios temas."
+  },
+  "N1330": {
+    "gold_label": "deportes",
+    "predicted_label": "cultura_espectaculos",
+    "posible_causa": "El texto recibido desde BBC Sport anuncia una película con Matt Damon, Leonardo DiCaprio y Martin Scorsese; no describe una actividad deportiva. Thriller, star y oscar favorecen cultura_espectaculos. Existe un indicio fuerte de contenido promocional o ajeno al tema del feed: la predicción concuerda con el texto, mientras que la etiqueta deportes requiere revisión de procedencia. La auditoría conserva la etiqueta original y no la cambia para mejorar la métrica."
+  },
+  "N0229": {
+    "gold_label": "economia",
+    "predicted_label": "ciencia",
+    "posible_causa": "El título y la breve descripción mencionan tecnología para vigilar olores de vertederos e instalaciones industriales. No aportan un contexto económico explícito; technology y dump aparecen entre las contribuciones favorables a ciencia. La brevedad y la superposición de tecnología, industria y ambiente dificultan recuperar la sección RSS economia a partir del texto disponible."
+  },
+  "N1156": {
+    "gold_label": "medio_ambiente",
+    "predicted_label": "ciencia",
+    "posible_causa": "Es una crónica de naturaleza sobre daños que un animal causa en un tejado, con lenguaje narrativo y observaciones materiales. El modelo favorece ciencia mediante palabras como hole, puzzle y proof. El enfoque ambiental de la sección Country diary compite con vocabulario de observación física; el texto ofrece pocas señales de los temas ambientales más habituales. La evidencia no demuestra que una operación de normalización sea por sí sola la causa."
+  },
+  "N1549": {
+    "gold_label": "mundo_conflictos",
+    "predicted_label": "sociedad",
+    "posible_causa": "Aunque el contexto es una zona de guerra en Yemen, la descripción enfatiza niños, docentes, familias y acceso a la escuela. Teacher, school y family favorecen sociedad frente a mundo_conflictos. El modelo recoge el impacto social y educativo y pierde el foco del conflicto armado; ambas dimensiones están presentes en el documento."
+  },
+  "N0007": {
+    "gold_label": "politica",
+    "predicted_label": "medio_ambiente",
+    "posible_causa": "La categoría politica puede responder a la declaración de un ministro, pero el contenido principal trata sequía, agua y falta de lluvias. Drought, water y rainfall favorecen medio_ambiente. Se observa una diferencia entre la sección institucional de origen y el asunto textual dominante; la predicción es semánticamente defendible aunque sea incorrecta respecto a la referencia del corpus."
+  },
+  "N1018": {
+    "gold_label": "salud",
+    "predicted_label": "politica",
+    "posible_causa": "La noticia versa sobre una reforma administrativa de compensaciones por vacunas. Covid y vaccine remiten a salud, mientras scheme, reform y overhaul favorecen politica. La descripción mezcla política pública y atención a personas afectadas; el modelo lineal da más peso al componente institucional que al sanitario."
+  },
+  "N1961": {
+    "gold_label": "sociedad",
+    "predicted_label": "economia",
+    "posible_causa": "La noticia aborda desempleo juvenil y efectos sobre trabajadores, pero utiliza vocabulario económico explícito sobre salario mínimo, costes y tasas. Wage, rate, business y cost favorecen economia. Es una frontera difusa entre impacto social y política económica, agravada por exigir una sola categoría por noticia."
+  },
+  "N0450": {
+    "gold_label": "tecnologia_ia",
+    "predicted_label": "salud",
+    "posible_causa": "El documento de Ars Technica trata la FDA, medicamentos no probados y seguridad clínica, sin un tema central de inteligencia artificial. FDA, drug, effective y safe favorecen salud. La categoría amplia del feed parece menos específica que el asunto del artículo; conviene revisar la política de etiquetado de origen antes de interpretar este caso como una deficiencia exclusivamente del clasificador."
+  },
+  "N0109": {
+    "gold_label": "politica",
+    "predicted_label": "tecnologia_ia",
+    "posible_causa": "La noticia conecta gasto electoral y super PAC con organizaciones de inteligencia artificial. AI y OpenAI favorecen tecnologia_ia, mientras que midterms y el gasto político sostienen la referencia politica. El modelo prioriza las entidades tecnológicas y no representa explícitamente la relación entre esas entidades y la financiación electoral."
+  },
+  "N0129": {
+    "gold_label": "politica",
+    "predicted_label": "sociedad",
+    "posible_causa": "La política de embargo y sanciones aparece junto a sus efectos en la electricidad, medicinas y vida de la población cubana. La evidencia del modelo incluye people, describe y la expresión marco rubio say a favor de sociedad. Es una confusión entre política exterior e impacto social; esas contribuciones describen asociaciones aprendidas, pero no prueban una causa única ni justifican cambiar la etiqueta automáticamente."
+  }
+}

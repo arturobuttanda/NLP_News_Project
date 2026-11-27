@@ -1,66 +1,56 @@
-=== Classification Report (DEV) - MultinomialNB (C100) ===
-Norm: tokenizado_minimo | Rep: tfidf unigramas_bigramas | Params: alpha=0.01
-Accuracy: 0.7229 | Macro-Precision: 0.7113 | Macro-Recall: 0.7067 | Macro-F1: 0.7070
-
+=== MultinomialNB C1586 DEV ===
                       precision    recall  f1-score   support
 
-             ciencia     0.8000    0.8302    0.8148       159
-cultura_espectaculos     0.7090    0.8636    0.7787       110
-            deportes     0.9182    0.9099    0.9140       111
-            economia     0.6489    0.6224    0.6354        98
-      medio_ambiente     0.7432    0.7051    0.7237        78
-    mundo_conflictos     0.6042    0.6517    0.6270        89
-            politica     0.6481    0.6604    0.6542       106
-               salud     0.7703    0.7703    0.7703        74
-            sociedad     0.5312    0.4198    0.4690        81
-       tecnologia_ia     0.7403    0.6333    0.6826        90
+             ciencia     0.7784    0.8616    0.8179       159
+cultura_espectaculos     0.7071    0.9000    0.7920       110
+            deportes     0.9091    0.9009    0.9050       111
+            economia     0.6500    0.6633    0.6566        98
+      medio_ambiente     0.7568    0.7179    0.7368        78
+    mundo_conflictos     0.6588    0.6292    0.6437        89
+            politica     0.6271    0.6981    0.6607       106
+               salud     0.7324    0.7027    0.7172        74
+            sociedad     0.5962    0.3827    0.4662        81
+       tecnologia_ia     0.6857    0.5333    0.6000        90
 
-            accuracy                         0.7229       996
-           macro avg     0.7113    0.7067    0.7070       996
-        weighted avg     0.7207    0.7229    0.7198       996
+            accuracy                         0.7209       996
+           macro avg     0.7102    0.6990    0.6996       996
+        weighted avg     0.7174    0.7209    0.7145       996
 
 
-=== Classification Report (DEV) - LogisticRegression (C110) ===
-Norm: tokenizado_minimo | Rep: tfidf unigramas_bigramas | Params: C=10.0
-Accuracy: 0.7319 | Macro-Precision: 0.7271 | Macro-Recall: 0.7113 | Macro-F1: 0.7149
-
+=== LogisticRegression C1590 DEV ===
                       precision    recall  f1-score   support
 
-             ciencia     0.7910    0.8805    0.8333       159
-cultura_espectaculos     0.6884    0.8636    0.7661       110
-            deportes     0.8839    0.8919    0.8879       111
-            economia     0.7209    0.6327    0.6739        98
-      medio_ambiente     0.8060    0.6923    0.7448        78
-    mundo_conflictos     0.6627    0.6180    0.6395        89
-            politica     0.6098    0.7075    0.6550       106
-               salud     0.7571    0.7162    0.7361        74
-            sociedad     0.6250    0.4321    0.5109        81
-       tecnologia_ia     0.7262    0.6778    0.7011        90
-
-            accuracy                         0.7319       996
-           macro avg     0.7271    0.7113    0.7149       996
-        weighted avg     0.7317    0.7319    0.7277       996
-
-
-=== Classification Report (DEV) - LinearSVC (C238) ===
-Norm: combinado_stop_words | Rep: tfidf unigramas_bigramas | Params: C=1.0
-Accuracy: 0.7430 | Macro-Precision: 0.7321 | Macro-Recall: 0.7268 | Macro-F1: 0.7270
-
-                      precision    recall  f1-score   support
-
-             ciencia     0.7886    0.8679    0.8263       159
-cultura_espectaculos     0.7402    0.8545    0.7932       110
-            deportes     0.9018    0.9099    0.9058       111
-            economia     0.7412    0.6429    0.6885        98
-      medio_ambiente     0.7792    0.7692    0.7742        78
-    mundo_conflictos     0.6512    0.6292    0.6400        89
-            politica     0.6577    0.6887    0.6728       106
-               salud     0.7250    0.7838    0.7532        74
-            sociedad     0.6102    0.4444    0.5143        81
-       tecnologia_ia     0.7262    0.6778    0.7011        90
+             ciencia     0.7821    0.8805    0.8284       159
+cultura_espectaculos     0.7293    0.8818    0.7984       110
+            deportes     0.9000    0.8919    0.8959       111
+            economia     0.7333    0.6735    0.7021        98
+      medio_ambiente     0.8182    0.6923    0.7500        78
+    mundo_conflictos     0.6829    0.6292    0.6550        89
+            politica     0.6260    0.7264    0.6725       106
+               salud     0.7639    0.7432    0.7534        74
+            sociedad     0.6207    0.4444    0.5180        81
+       tecnologia_ia     0.7229    0.6667    0.6936        90
 
             accuracy                         0.7430       996
-           macro avg     0.7321    0.7268    0.7270       996
-        weighted avg     0.7394    0.7430    0.7388       996
+           macro avg     0.7379    0.7230    0.7267       996
+        weighted avg     0.7421    0.7430    0.7390       996
 
+
+=== LinearSVC C1582 DEV ===
+                      precision    recall  f1-score   support
+
+             ciencia     0.7784    0.8616    0.8179       159
+cultura_espectaculos     0.7462    0.8818    0.8083       110
+            deportes     0.8860    0.9099    0.8978       111
+            economia     0.7209    0.6327    0.6739        98
+      medio_ambiente     0.8028    0.7308    0.7651        78
+    mundo_conflictos     0.6707    0.6180    0.6433        89
+            politica     0.6696    0.7264    0.6968       106
+               salud     0.7195    0.7973    0.7564        74
+            sociedad     0.6071    0.4198    0.4964        81
+       tecnologia_ia     0.7024    0.6556    0.6782        90
+
+            accuracy                         0.7410       996
+           macro avg     0.7304    0.7234    0.7234       996
+        weighted avg     0.7367    0.7410    0.7356       996
 

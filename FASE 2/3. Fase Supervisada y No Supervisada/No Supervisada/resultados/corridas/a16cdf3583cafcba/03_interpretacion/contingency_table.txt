@@ -1,0 +1,15 @@
+CLÚSTER VS CATEGORÍA TRAIN (referencia externa)
+
+category    ciencia  cultura_espectaculos  deportes  economia  medio_ambiente  mundo_conflictos  politica  salud  sociedad  tecnologia_ia   All
+cluster_id                                                                                                                                     
+-1                0                     0         1         0               0                 0         0      0         0              0     1
+0                42                     4         0        38               3                 5         7     16         8             91   214
+1               381                    13         3        11              88                 9         8    108         7             26   654
+2                16                    18       415        28               0                17        14      2         9             40   559
+3                 3                     6         2        41              16                32       105     11        68             10   294
+4                17                     1         2         5              75                 5         5      1         7              5   123
+5                 4                     3         1        18              10                42        75      7        21             11   192
+6               245                   138        79       308             163               291       268     98       238            219  2047
+7                16                   331        17         6               3                10         7      5        13             16   424
+8                16                     2         1         2               3                 2         7     96         6              2   137
+All             740                   516       521       457             361               413       496    344       377            420  4645

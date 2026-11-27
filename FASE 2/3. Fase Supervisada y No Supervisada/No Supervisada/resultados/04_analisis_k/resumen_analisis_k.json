@@ -1,0 +1,51 @@
+{
+  "source_run_id": "a16cdf3583cafcba",
+  "source_experiment_id": "U0320_K09",
+  "corpus_sha256": "c70f51fbb9ead7f4e698d7851c804583cb31101d171995b2525f39f66c44f931",
+  "pipeline_sha256": "a0dc2d2338ebc762bd847080cc22dbc6fc27e9e14b3698653ebe452e62a58cfd",
+  "normalization": "combinado_stop_words",
+  "representation": "frecuencia unigramas_bigramas",
+  "svd_components": 100,
+  "ks": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+  ],
+  "k_original": 9,
+  "k_codo": 9,
+  "codo_definido": true,
+  "prominencia_codo": 0.12600839029462063,
+  "k_mejor_silhouette_dev": 20,
+  "mejor_silhouette_dev": 0.08284383569177997,
+  "test_utilizado": false,
+  "modelo_sustituido": false,
+  "selection_scope": "Diagnóstico condicionado a la representación ganadora; no es otro barrido global.",
+  "method": "Máxima distancia normalizada respecto a la recta de extremos; sin suavizado.",
+  "code": {
+    "train_kmeans.py": "62990c2837b7a9208f1f346652568a9bbd41ba04407f4c167686968a1a380514",
+    "filtro_tematico.py": "8ade1a054489b429f25b91076a83c698e0171100c845acca581249167352e5f6"
+  },
+  "adopcion_codo": {
+    "k_final": 9,
+    "criterion": "codo_train_2_20",
+    "test_used_for_selection": false,
+    "note": "La representación proviene del barrido completo; k se adopta después mediante el codo. Test ya tuvo una evaluación histórica con k=12 y no es un holdout nuevo."
+  },
+  "elapsed_seconds": 19.109999999999673
+}

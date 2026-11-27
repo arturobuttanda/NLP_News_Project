@@ -1,51 +1,41 @@
-"""Entrenamiento y optimización de clasificadores supervisados para categorización de noticias.
+"""Entrenamiento y optimización supervisada para categorizar noticias
 
-Implementa de forma reproducible todos los requisitos de la Tarea A (Clasificación Supervisada):
-  1. Auditoría de etiquetas (mapeo desde feeds RSS, distribución por clase y control de faltantes/ambiguas).
-  2. Optimización con Pipelines de scikit-learn + GridSearchCV (StratifiedKFold en train, scoring='f1_macro').
-  3. Barrido exhaustivo controlado de 398 configuraciones sobre las matrices precalculadas (Tokenizado,
-     Stop words, Lematizado × Binario, Frecuencia, TF-IDF × N-gramas + TruncatedSVD).
-  4. Selección por Macro-F1 en validación (dev), reportes por clase, classification_report y matrices de confusión.
-
-Genera los entregables oficiales en resultados/:
-  - grid_search_summary.tsv
-  - experiments.tsv
-  - classification_metrics.tsv
-  - classification_predictions.tsv
-  - per_class_metrics.tsv
-  - confusion_matrices.txt
+Carga el corpus, compara siete normalizaciones, tres representaciones y siete
+selecciones de n-gramas y elige por Macro-F1 en dev
+El barrido integrado prueba 1617 configuraciones y dos alternativas SVM con SVD
+No ejecuta una segunda búsqueda independiente ni utiliza test para seleccionar
 """
-
-import os
 import sys
 import time
+import json
+import warnings
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
+import joblib
 import numpy as np
 import pandas as pd
-from scipy.sparse import load_npz
+from scipy.sparse import vstack
 from sklearn.decomposition import TruncatedSVD
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (
-    accuracy_score,
-    classification_report,
-    confusion_matrix,
-    f1_score,
-    precision_score,
-    recall_score,
-)
-from sklearn.model_selection import GridSearchCV, StratifiedKFold
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score, precision_score, recall_score, make_scorer
+from sklearn.model_selection import GridSearchCV, PredefinedSplit
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import Normalizer
 from sklearn.svm import LinearSVC
+from threadpoolctl import threadpool_limits
+
+# Transformadores textuales compartidos con la parte no supervisada
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "No Supervisada" / "programas"))
+from filtro_tematico import NormalizacionEspecifica, NgramasSeleccionados, ORDENES_NGRAMAS, identidad
+
+
 
 TASK_DIR = Path(__file__).resolve().parents[1]
 ROOT_DIR = Path(__file__).resolve().parents[3]
 PREPROCESSING_RESULTS_DIR = ROOT_DIR / "2. Preprocesamiento (Scrapper, Normalizacion, Vectorial)" / "resultados"
-# Ruta de compatibilidad para la representación lematizada vigente.
+# Ruta de compatibilidad para la representación lematizada vigente
 CORPUS_DIR = (
     PREPROCESSING_RESULTS_DIR
     / "1. Combinado"
@@ -53,7 +43,7 @@ CORPUS_DIR = (
     / "Frecuencia"
     / "unigramas"
 )
-# Se conservan estas constantes para aceptar también la estructura histórica.
+# Se conservan estas constantes para aceptar también la estructura histórica
 MATRICES_DIR = ROOT_DIR / "fase_2_aprendizaje" / "matrices"
 DATA_PROCESSED_DIR = ROOT_DIR / "data" / "processed"
 RESULTADOS_DIR = TASK_DIR / "resultados"
@@ -62,10 +52,10 @@ METRICAS_DIR = RESULTADOS_DIR / "02_metricas_y_predicciones"
 REPORTES_DIR = RESULTADOS_DIR / "03_reportes"
 ERRORES_DIR = RESULTADOS_DIR / "04_analisis_errores"
 for carpeta in [EXPERIMENTACION_DIR, METRICAS_DIR, REPORTES_DIR, ERRORES_DIR]:
-    # Se asegura que cada grupo de entregables tenga su carpeta.
+    # Se asegura que cada grupo de entregables tenga su carpeta
     carpeta.mkdir(parents=True, exist_ok=True)
 
-CORRIDA_ID = "20261111T024437810514Z"
+CORRIDA_ID = "2"
 SEMILLA = 0
 
 CATEGORIAS_CANONICAS = {
@@ -82,13 +72,16 @@ CATEGORIAS_CANONICAS = {
 }
 
 NORMALIZACIONES = [
-    # Esta lista define las líneas de preprocesamiento comparables.
-    # La primera variante conserva solo la tokenización y funciona como línea base.
+    # Esta lista define las líneas de preprocesamiento comparables
+    # La primera variante conserva solo la tokenización y funciona como línea base
     ("1. Combinado/1. Ind Tokenizado", "tokenizado_minimo"),
     ("1. Combinado/1.1 Comb Stop words", "combinado_stop_words"),
+    ("1. Combinado/1.2 Comb Lematizado", "combinado_lemas"),
+    ("1. Combinado/1.3 Tokenizado Lematizado", "tokenizado_lemas"),
     ("1. Combinado/1.4 Stop words Lematizado", "stopwords_lemas"),
+    ("2. Individual/2. Ind Stop words", "solo_stop_words"),
+    ("2. Individual/3. Ind Lematizado", "solo_lematizado"),
 ]
-
 REPRESENTACIONES = [
     ("Binario", "binary"),
     ("Frecuencia", "frecuencia"),
@@ -97,23 +90,20 @@ REPRESENTACIONES = [
 
 NGRAMAS_PRIORITARIOS = [
     "unigramas",
-    "unigramas_bigramas",
     "bigramas",
+    "trigramas",
+    "unigramas_bigramas",
+    "unigramas_trigramas",
+    "bigramas_trigramas",
     "unigramas_bigramas_trigramas",
 ]
 
+#TODO:  7 normalizaciones × 3 rep.vectoriales × 7 n-gramas = 147 
+#TODO:  *(4 Naive Bayes + 3 Regresión logística + 4 SVM lineal) + 2 Truncate = 1617 configuraciones supervisadas
 
 def cargar_y_auditar_etiquetas():
-    """Carga el corpus etiquetado y audita mapeo, faltantes, ambigüedades y distribución de clases.
-
-    Procedimiento de mapeo y tratamiento de ambigüedades:
-      - Las etiquetas provienen de la taxonomía cerrada de 10 categorías definida en el diccionario
-        FEEDS de fase_1_recuperacion/scraper/scraper.py (asignación distante por feed RSS).
-      - Si una misma noticia aparece en múltiples feeds (ambigüedad de fuente), scraper.py la
-        deduplica por url_hash y title_key asignándole determinísticamente la primera categoría del orden FEEDS.
-      - Aquí se verifica que no existan valores nulos, vacíos, etiquetas fuera de catálogo ni IDs duplicados.
-    """
-    # El corpus etiquetado producido por Preprocesamiento es la entrada oficial.
+    # Carga el corpus etiquetado y audita mapeo, faltantes, ambigüedades y distribución de clases
+    # El corpus etiquetado producido por Preprocesamiento es la entrada oficial
     labeled_path = (
         PREPROCESSING_RESULTS_DIR
         / "1. Combinado"
@@ -121,7 +111,7 @@ def cargar_y_auditar_etiquetas():
         / "N-gramas"
         / "labeled_documents.tsv"
     )
-    # Compatibilidad con ejecuciones antiguas que usaban data/processed.
+    # Compatibilidad con ejecuciones antiguas que usaban data/processed
     if not labeled_path.exists():
         labeled_path = DATA_PROCESSED_DIR / "labeled_documents.tsv"
     if not labeled_path.exists():
@@ -142,7 +132,7 @@ def cargar_y_auditar_etiquetas():
 
     df = df.loc[~(mask_texto_vacio | mask_cat_vacia | mask_cat_invalida | mask_id_duplicado)].copy()
 
-    print("\n--- AUDITORÍA DE ETIQUETAS Y DISTRIBUCIÓN DE CLASES ---")
+    print("\n--- AUDITORÍA ---")
     print(f"Documentos cargados: {total_inicial} | Conservados tras limpieza: {len(df)}")
     print(f"Faltantes/vacíos eliminados: {faltantes} | Etiquetas ambiguas/inválidas: {fuera_catalogo} | IDs duplicados: {duplicados}")
 
@@ -152,484 +142,187 @@ def cargar_y_auditar_etiquetas():
 
     conteo_total = df["category"].value_counts()
     ratio_desbalance = conteo_total.max() / conteo_total.min()
-    print(f"\nRatio de desbalance (clase mayoritaria / minoritaria): {ratio_desbalance:.2f}x -> justifica Macro-F1.")
+    print(f"\nRatio de desbalance (clase mayoritaria / minoritaria): {ratio_desbalance:.2f}x -> justifica Macro-F1")
     return df
 
 
-def ajustar_pipelines_con_gridsearch(df_docs):
-    """Ejecuta GridSearchCV con Pipelines de scikit-learn exclusivamente sobre train y compara en dev.
-
-    Cada Pipeline encapsula la vectorización (TF-IDF) y el clasificador dentro de StratifiedKFold(5)
-    sobre la partición train para evitar cualquier fuga de datos (data leakage) hacia dev o test.
-    """
-    print("\n" + "=" * 80)
-    print("BÚSQUEDA DE HIPERPARÁMETROS CON PIPELINES Y GridSearchCV (SOLO TRAIN -> DEV)")
-    print("=" * 80)
-
-    # Las máscaras separan los datos sin permitir que dev participe en el ajuste.
-    # X_train_text solo alimenta el CV interno; X_dev_text se reserva para evaluación.
-    train_mask = df_docs["split"] == "train"
-    dev_mask = df_docs["split"] == "dev"
-    X_train_text = df_docs.loc[train_mask, "text"].values
-    y_train = df_docs.loc[train_mask, "category"].values
-    X_dev_text = df_docs.loc[dev_mask, "text"].values
-    y_dev = df_docs.loc[dev_mask, "category"].values
-
-    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEMILLA)
-
-    with TemporaryDirectory() as cache_dir:
-        # Cada candidato contiene el vectorizador, el clasificador y su rejilla.
-        # El pipeline garantiza que TF-IDF o SVD se ajusten dentro de cada pliegue.
-        candidatos = [
-            (
-                "MultinomialNB",
-                Pipeline(
-                    [("vect", TfidfVectorizer()), ("clf", MultinomialNB())],
-                    memory=cache_dir,
-                ),
-                {
-                    "vect__ngram_range": [(1, 1), (1, 2)],
-                    "vect__stop_words": [None, "english"],
-                    "clf__alpha": [0.01, 0.1, 0.5, 1.0],
-                },
-            ),
-            (
-                "LogisticRegression",
-                Pipeline(
-                    [("vect", TfidfVectorizer()), ("clf", LogisticRegression(max_iter=500, tol=1e-3, random_state=SEMILLA))],
-                    memory=cache_dir,
-                ),
-                {
-                    "vect__ngram_range": [(1, 1), (1, 2)],
-                    "vect__stop_words": [None, "english"],
-                    "clf__C": [1.0, 5.0, 10.0],
-                },
-            ),
-            (
-                "LinearSVC",
-                Pipeline(
-                    [("vect", TfidfVectorizer()), ("clf", LinearSVC(max_iter=3000, random_state=SEMILLA))],
-                    memory=cache_dir,
-                ),
-                {
-                    "vect__ngram_range": [(1, 1), (1, 2)],
-                    "vect__stop_words": [None, "english"],
-                    "clf__C": [0.1, 0.5, 1.0, 2.0],
-                },
-            ),
-            (
-                "RandomForestClassifier+SVD",
-                Pipeline(
-                    [
-                        ("vect", TfidfVectorizer(ngram_range=(1, 2), stop_words="english")),
-                        ("svd", TruncatedSVD(n_components=100, random_state=SEMILLA)),
-                        ("clf", RandomForestClassifier(random_state=SEMILLA, n_jobs=1)),
-                    ],
-                    memory=cache_dir,
-                ),
-                {
-                    "clf__n_estimators": [50, 100],
-                    "clf__max_depth": [15, 25],
-                },
-            ),
-        ]
-
-        resumen_gs = []
-        # Se ajusta y compara cada familia de clasificador.
-        for nombre, pipeline, param_grid in candidatos:
-            t0 = time.time()
-            grid = GridSearchCV(
-                estimator=pipeline,
-                param_grid=param_grid,
-                cv=cv,
-                scoring="f1_macro",
-                n_jobs=-1,
-                refit=True,
-            )
-            grid.fit(X_train_text, y_train)
-            tiempo = time.time() - t0
-
-            preds_dev = grid.best_estimator_.predict(X_dev_text)
-            dev_acc = accuracy_score(y_dev, preds_dev)
-            dev_f1 = f1_score(y_dev, preds_dev, average="macro", zero_division=0)
-
-            print(f"\n[{nombre}] Tiempo GridSearchCV: {tiempo:.2f}s")
-            print(f"  Mejores hiperparámetros (CV Train): {grid.best_params_}")
-            print(f"  CV Macro-F1 (5-fold Train): {grid.best_score_:.4f} | Dev Accuracy: {dev_acc:.4f} | Dev Macro-F1: {dev_f1:.4f}")
-
-            resumen_gs.append({
-                "model": nombre,
-                "best_params": str(grid.best_params_),
-                "cv_train_macro_f1": round(grid.best_score_, 4),
-                "dev_accuracy": round(dev_acc, 4),
-                "dev_macro_f1": round(dev_f1, 4),
-                "time_s": round(tiempo, 2),
-            })
-
-    gs_df = pd.DataFrame(resumen_gs).sort_values(by="dev_macro_f1", ascending=False)
-    gs_path = EXPERIMENTACION_DIR / "grid_search_summary.tsv"
-    gs_df.to_csv(gs_path, sep="\t", index=False)
-    print(f"\n[OK] Resumen de GridSearchCV guardado en: {gs_path}")
-    return gs_df
+def ajustar_pipelines_con_gridsearch(modelo, parametro, valores, X_train, y_train, X_dev, y_dev):
+    """Compara los hiperparámetros de una familia con ajuste en train y puntuación en dev"""
+    # Las máscaras separan los datos sin permitir que dev participe en el ajuste
+    # El vocabulario y el IDF de estas matrices ya se aprendieron solo con train
+    clases = sorted(set(y_train))
+    scoring = {"accuracy": make_scorer(accuracy_score), "macro_precision": make_scorer(precision_score, labels=clases, average="macro", zero_division=0), "macro_recall": make_scorer(recall_score, labels=clases, average="macro", zero_division=0), "macro_f1": make_scorer(f1_score, labels=clases, average="macro", zero_division=0)}
+    # La validación actual es fija: -1 identifica train y 0 identifica dev
+    cv = PredefinedSplit(np.r_[np.full(len(y_train), -1), np.zeros(len(y_dev), dtype=int)])
+    grid = GridSearchCV(modelo, {"clf__" + parametro: valores}, cv=cv, scoring=scoring, refit=False, n_jobs=1, error_score=np.nan)
+    with warnings.catch_warnings(record=True) as avisos:
+        warnings.simplefilter("always")
+        grid.fit(vstack([X_train, X_dev]), np.concatenate([y_train, y_dev]))
+    return grid.cv_results_, "; ".join(dict.fromkeys(str(a.message) for a in avisos))
 
 
 def evaluar_modelo(modelo, X_train, y_train, X_dev, y_dev):
-    """Entrena un modelo y calcula sus métricas sobre la partición dev."""
-    # Se mide únicamente el tiempo de ajuste del clasificador.
-    # El vocabulario/vectorización ya se ajustó antes al construir las matrices.
+    """Entrena un modelo y calcula sus métricas sobre la partición dev"""
+    # Se mide únicamente el tiempo de ajuste del clasificador o pipeline recibido
     t0 = time.time()
     modelo.fit(X_train, y_train)
     tiempo_entrenamiento = time.time() - t0
-
     preds_dev = modelo.predict(X_dev)
-    acc = accuracy_score(y_dev, preds_dev)
-    prec_macro = precision_score(y_dev, preds_dev, average="macro", zero_division=0)
-    rec_macro = recall_score(y_dev, preds_dev, average="macro", zero_division=0)
-    f1_macro = f1_score(y_dev, preds_dev, average="macro", zero_division=0)
+    clases = sorted(set(y_train))
+    return {"accuracy": float(accuracy_score(y_dev, preds_dev)), "macro_precision": float(precision_score(y_dev, preds_dev, labels=clases, average="macro", zero_division=0)), "macro_recall": float(recall_score(y_dev, preds_dev, labels=clases, average="macro", zero_division=0)), "macro_f1": float(f1_score(y_dev, preds_dev, labels=clases, average="macro", zero_division=0)), "tiempo": tiempo_entrenamiento, "predicciones": preds_dev}
 
-    return {
-        "accuracy": acc,
-        "macro_precision": prec_macro,
-        "macro_recall": rec_macro,
-        "macro_f1": f1_macro,
-        "tiempo": tiempo_entrenamiento,
-        "predicciones": preds_dev,
-    }
+
+# Parámetros que utiliza el GridSearchCV integrado y la reconstrucción del pipeline
+#Para reducir las caracteristicas poco utiles, se filtran los n-gramas que aparecen en menos de 2 documentos 
+# y los que aparecen en más del 95% de los documentos.
+
+MIN_DF = 2
+# Descarta términos o n-gramas presentes en más del 95 % de los documentos de train
+# Dev y test utilizan el vocabulario aprendido sin modificarlo
+MAX_DF = 0.95
+DIMENSIONES_SVD = (100, 300)
+PARAMETROS = {
+    "MultinomialNB": ("alpha", [0.01, 0.1, 0.5, 1.0]),
+    "LogisticRegression": ("C", [1.0, 5.0, 10.0]),
+    "LinearSVC": ("C", [0.1, 0.5, 1.0, 2.0]),
+}
+
+
+def crear_vectorizador(rep):
+    """Construye binario, frecuencia o TF-IDF sin ajustar todavía el vocabulario"""
+    opciones = dict(analyzer=identidad, min_df=MIN_DF, max_df=MAX_DF, max_features=None)
+    return TfidfVectorizer(sublinear_tf=True, **opciones) if rep == "tfidf" else CountVectorizer(binary=rep == "binary", **opciones)
+
+
+def crear_clasificador(familia, valor):
+    """Construye el clasificador con alpha o C explícitos y la semilla compartida"""
+    # Cada alpha controla el suavizado del clasificador NB
+    if familia == "MultinomialNB":
+        return MultinomialNB(alpha=valor)
+    # Cada C controla la regularización de regresión logística
+    if familia == "LogisticRegression":
+        return LogisticRegression(C=valor, max_iter=2000, tol=1e-4, random_state=SEMILLA)
+    # Cada C controla la regularización de LinearSVC
+    if familia == "LinearSVC":
+        return LinearSVC(C=valor, max_iter=5000, random_state=SEMILLA)
+    raise ValueError(f"Método desconocido: {familia}")
+
+
+def crear_pipeline(config):
+    """Reconstruye un pipeline completo que recibe texto para los ganadores y el reajuste final"""
+    familia = config["model_family"]
+    pasos = [("texto", NormalizacionEspecifica(config["normalization"])), ("ngramas", NgramasSeleccionados(ORDENES_NGRAMAS[config["ngram"]])), ("vect", crear_vectorizador(config["representation_name"]))]
+    if familia != "MultinomialNB":
+        pasos.append(("l2_pre", Normalizer()))
+    if int(config.get("svd_components", 0)):
+        pasos += [("svd", TruncatedSVD(n_components=int(config["svd_components"]), random_state=SEMILLA)), ("l2_post", Normalizer())]
+    pasos.append(("clf", crear_clasificador(familia, float(config["parameter_value"]))))
+    return Pipeline(pasos)
 
 
 def ejecutar_experimentos():
-    """Ejecuta el barrido de configuraciones y guarda todos los reportes supervisados."""
-    print("=" * 80)
-    print("INICIANDO ENTRENAMIENTO Y OPTIMIZACIÓN SUPERVISADA (FASE 2)")
-    print("=" * 80)
-
+    """Ejecuta el barrido completo y guarda los reportes supervisados en las carpetas numeradas"""
+    # Se asegura que cada grupo de entregables tenga su carpeta
+    for carpeta in [EXPERIMENTACION_DIR, METRICAS_DIR, REPORTES_DIR, ERRORES_DIR]:
+        carpeta.mkdir(parents=True, exist_ok=True)
     df_docs = cargar_y_auditar_etiquetas()
-    ajustar_pipelines_con_gridsearch(df_docs)
-
-    print("\n" + "=" * 80)
-    print("BARRIDO EXHAUSTIVO SOBRE LAS MATRICES DE PREPROCESAMIENTO")
-    print("=" * 80)
     train_mask = df_docs["split"] == "train"
     dev_mask = df_docs["split"] == "dev"
-
-    y_train = df_docs.loc[train_mask, "category"].values
-    y_dev = df_docs.loc[dev_mask, "category"].values
-    dev_doc_ids = df_docs.loc[dev_mask, "document_id"].values
-
-    classes = sorted(list(set(y_train)))
-    print(f"Total documentos: {len(df_docs)} (Train: {len(y_train)}, Dev: {len(y_dev)})")
-    print(f"Categorías ({len(classes)}): {classes}")
-
+    y_train = df_docs.loc[train_mask, "category"].to_numpy()
+    y_dev = df_docs.loc[dev_mask, "category"].to_numpy()
+    dev_doc_ids = df_docs.loc[dev_mask, "document_id"].to_numpy()
+    classes = sorted(set(y_train))
     registro_experimentos = []
-    mejores_por_algoritmo = {
-        "MultinomialNB": {"f1": -1.0, "exp": None},
-        "LogisticRegression": {"f1": -1.0, "exp": None},
-        "LinearSVC": {"f1": -1.0, "exp": None},
-    }
-
     exp_counter = 1
-
-    # Barrido sistemático de espacios vectoriales disponibles.
-    # El conjunto evita evaluar dos veces la misma ruta de matriz.
-    matrices_visitadas = set()
-    # Primer factor: variantes de preprocesamiento.
+    # Barrido sistemático de espacios vectoriales disponibles
+    # Primer factor: variantes de preprocesamiento
     for norm_dir, norm_label in NORMALIZACIONES:
-        # Segundo factor: binario, frecuencia y TF-IDF.
+        tokens = NormalizacionEspecifica(norm_label).fit_transform(df_docs["text"].tolist())
+        # Segundo factor: binario, frecuencia y TF-IDF
         for rep_dir, rep_label in REPRESENTACIONES:
-            # Tercer factor: combinaciones de unigramas, bigramas y trigramas.
+            # Tercer factor: combinaciones de unigramas, bigramas y trigramas
             for ngram in NGRAMAS_PRIORITARIOS:
-                matriz_path = PREPROCESSING_RESULTS_DIR / norm_dir / rep_dir / ngram
-                if not matriz_path.exists() or not (matriz_path / "X_train.npz").exists():
-                    continue
-                # La instantánea actual representa una sola configuración; no se duplica.
-                if matriz_path in matrices_visitadas:
-                    continue
-                matrices_visitadas.add(matriz_path)
-
-                X_train = load_npz(matriz_path / "X_train.npz")
-                X_dev = load_npz(matriz_path / "X_dev.npz")
-
-                # 1. MultinomialNB (requiere no-negativos; funciona con Frecuencia, TF-IDF y Binario)
-                # Cada alpha controla el suavizado del clasificador NB.
-                for alpha in [0.01, 0.1, 0.5, 1.0]:
-                    exp_id = f"C{exp_counter:02d}"
-                    exp_counter += 1
-                    modelo = MultinomialNB(alpha=alpha)
-                    res = evaluar_modelo(modelo, X_train, y_train, X_dev, y_dev)
-
-                    reg = {
-                        "experiment_id": exp_id,
-                        "task": "classification",
-                        "normalization": norm_label,
-                        "representation": f"{rep_label} {ngram}",
-                        "method": "MultinomialNB",
-                        "hyperparameters": f"alpha={alpha}",
-                        "dev_metric": f"macro-F1={res['macro_f1']:.4f}",
-                        "macro_f1": res["macro_f1"],
-                        "accuracy": res["accuracy"],
-                        "macro_precision": res["macro_precision"],
-                        "macro_recall": res["macro_recall"],
-                        "predicciones": res["predicciones"],
-                        "selected": "no",
-                        "matriz_path": str(matriz_path),
-                        "modelo_obj": modelo,
-                    }
-                    registro_experimentos.append(reg)
-
-                    if res["macro_f1"] > mejores_por_algoritmo["MultinomialNB"]["f1"]:
-                        mejores_por_algoritmo["MultinomialNB"]["f1"] = res["macro_f1"]
-                        mejores_por_algoritmo["MultinomialNB"]["exp"] = reg
-
-                # 2. LinearSVC
-                # Cada C controla la regularización de LinearSVC.
-                for C in [0.1, 0.5, 1.0, 2.0]:
-                    exp_id = f"C{exp_counter:02d}"
-                    exp_counter += 1
-                    modelo = LinearSVC(C=C, max_iter=2000, random_state=SEMILLA)
-                    res = evaluar_modelo(modelo, X_train, y_train, X_dev, y_dev)
-
-                    reg = {
-                        "experiment_id": exp_id,
-                        "task": "classification",
-                        "normalization": norm_label,
-                        "representation": f"{rep_label} {ngram}",
-                        "method": "LinearSVC",
-                        "hyperparameters": f"C={C}",
-                        "dev_metric": f"macro-F1={res['macro_f1']:.4f}",
-                        "macro_f1": res["macro_f1"],
-                        "accuracy": res["accuracy"],
-                        "macro_precision": res["macro_precision"],
-                        "macro_recall": res["macro_recall"],
-                        "predicciones": res["predicciones"],
-                        "selected": "no",
-                        "matriz_path": str(matriz_path),
-                        "modelo_obj": modelo,
-                    }
-                    registro_experimentos.append(reg)
-
-                    if res["macro_f1"] > mejores_por_algoritmo["LinearSVC"]["f1"]:
-                        mejores_por_algoritmo["LinearSVC"]["f1"] = res["macro_f1"]
-                        mejores_por_algoritmo["LinearSVC"]["exp"] = reg
-
-                # 3. LogisticRegression (exploración en configuraciones representativas)
-                # Cada C controla la regularización de regresión logística.
-                for C in [1.0, 5.0, 10.0]:
-                    exp_id = f"C{exp_counter:02d}"
-                    exp_counter += 1
-                    modelo = LogisticRegression(C=C, max_iter=500, random_state=SEMILLA)
-                    res = evaluar_modelo(modelo, X_train, y_train, X_dev, y_dev)
-
-                    reg = {
-                        "experiment_id": exp_id,
-                        "task": "classification",
-                        "normalization": norm_label,
-                        "representation": f"{rep_label} {ngram}",
-                        "method": "LogisticRegression",
-                        "hyperparameters": f"C={C}",
-                        "dev_metric": f"macro-F1={res['macro_f1']:.4f}",
-                        "macro_f1": res["macro_f1"],
-                        "accuracy": res["accuracy"],
-                        "macro_precision": res["macro_precision"],
-                        "macro_recall": res["macro_recall"],
-                        "predicciones": res["predicciones"],
-                        "selected": "no",
-                        "matriz_path": str(matriz_path),
-                        "modelo_obj": modelo,
-                    }
-                    registro_experimentos.append(reg)
-
-                    if res["macro_f1"] > mejores_por_algoritmo["LogisticRegression"]["f1"]:
-                        mejores_por_algoritmo["LogisticRegression"]["f1"] = res["macro_f1"]
-                        mejores_por_algoritmo["LogisticRegression"]["exp"] = reg
-
+                ocurrencias = NgramasSeleccionados(ORDENES_NGRAMAS[ngram]).transform(tokens)
+                vect = crear_vectorizador(rep_label)
+                # El vocabulario/vectorización se ajusta solo con train al construir las matrices
+                X_train = vect.fit_transform([ocurrencias[i] for i in np.flatnonzero(train_mask)]).astype(np.float64).tocsr()
+                X_dev = vect.transform([ocurrencias[i] for i in np.flatnonzero(dev_mask)]).astype(np.float64).tocsr()
+                # Se ajusta y compara cada familia de clasificador
+                for familia, (parametro, valores) in PARAMETROS.items():
+                    pasos = [] if familia == "MultinomialNB" else [("l2", Normalizer())]
+                    modelo = Pipeline(pasos + [("clf", crear_clasificador(familia, valores[0]))])
+                    resultados, avisos = ajustar_pipelines_con_gridsearch(modelo, parametro, valores, X_train, y_train, X_dev, y_dev)
+                    for i, valor in enumerate(valores):
+                        reg = {"experiment_id": f"C{exp_counter:04d}", "task": "classification", "normalization": norm_label, "representation": f"{rep_label} {ngram}", "representation_name": rep_label, "ngram": ngram, "method": familia, "model_family": familia, "parameter_name": parametro, "parameter_value": valor, "svd_components": 0, "hyperparameters": f"{parametro}={valor}, row_norm={'none' if familia == 'MultinomialNB' else 'l2'}", "selected": "no", "is_champion": False, "configuration_role": "baseline" if norm_label == "tokenizado_minimo" else "processed", "fit_seconds": float(resultados["mean_fit_time"][i]), "warnings": avisos}
+                        exp_counter += 1
+                        for metrica in ("accuracy", "macro_precision", "macro_recall", "macro_f1"):
+                            valor_metrica = float(resultados["mean_test_" + metrica][i])
+                            reg[metrica] = valor_metrica if np.isfinite(valor_metrica) else None
+                        reg["status"] = "evaluated" if reg["macro_f1"] is not None else "error"
+                        reg["dev_metric"] = f"macro-F1={reg['macro_f1']:.12f}" if reg["macro_f1"] is not None else "error"
+                        registro_experimentos.append(reg)
+                print(f"Configuraciones evaluadas: {len(registro_experimentos)} | {norm_label} | {rep_label} {ngram}", flush=True)
+    validos = [r for r in registro_experimentos if r["status"] == "evaluated"]
+    if not validos:
+        raise RuntimeError("Ninguna configuración pudo evaluarse")
     # 4. Experimento con Reducción de Dimensionalidad (TruncatedSVD)
-    print("\nEvaluando variante con reducción de dimensionalidad (TruncatedSVD)...")
-    # Se parte de la mejor matriz de LinearSVC para aislar el efecto de SVD.
-    mejores_matriz = Path(mejores_por_algoritmo["LinearSVC"]["exp"]["matriz_path"])
-    X_train_opt = load_npz(mejores_matriz / "X_train.npz")
-    X_dev_opt = load_npz(mejores_matriz / "X_dev.npz")
-
-    # Se compara el efecto de dos tamaños de proyección SVD.
-    # n=100 y n=300 permiten comparar una reducción alta y una moderada.
-    for n_comp in [100, 300]:
-        exp_id = f"C{exp_counter:02d}"
+    # Se parte de la mejor configuración de LinearSVC para comparar el efecto de SVD
+    mejor_svm = max((r for r in validos if r["model_family"] == "LinearSVC"), key=lambda r: r["macro_f1"])
+    # Se compara el efecto de dos tamaños de proyección SVD
+    for componentes in DIMENSIONES_SVD:
+        reg = dict(mejor_svm, experiment_id=f"C{exp_counter:04d}", method="LinearSVC+SVD", svd_components=componentes, hyperparameters=f"C={mejor_svm['parameter_value']}, n_components={componentes}, row_norm=l2_pre+l2_post")
         exp_counter += 1
-        svd = TruncatedSVD(n_components=n_comp, random_state=SEMILLA)
-        X_tr_svd = svd.fit_transform(X_train_opt)
-        X_dv_svd = svd.transform(X_dev_opt)
-
-        clf_svd = LinearSVC(C=1.0, max_iter=2000, random_state=SEMILLA)
-        res_svd = evaluar_modelo(clf_svd, X_tr_svd, y_train, X_dv_svd, y_dev)
-
-        reg = {
-            "experiment_id": exp_id,
-            "task": "classification",
-            "normalization": mejores_por_algoritmo["LinearSVC"]["exp"]["normalization"],
-            "representation": f"{mejores_por_algoritmo['LinearSVC']['exp']['representation']} + SVD({n_comp})",
-            "method": "LinearSVC+SVD",
-            "hyperparameters": f"n_components={n_comp}, C=1.0",
-            "dev_metric": f"macro-F1={res_svd['macro_f1']:.4f}",
-            "macro_f1": res_svd["macro_f1"],
-            "accuracy": res_svd["accuracy"],
-            "macro_precision": res_svd["macro_precision"],
-            "macro_recall": res_svd["macro_recall"],
-            "predicciones": res_svd["predicciones"],
-            "selected": "no",
-            "matriz_path": str(mejores_matriz),
-            "modelo_obj": clf_svd,
-        }
+        try:
+            res = evaluar_modelo(crear_pipeline(reg), df_docs.loc[train_mask, "text"].tolist(), y_train, df_docs.loc[dev_mask, "text"].tolist(), y_dev)
+            reg.update({k: v for k, v in res.items() if k not in {"predicciones", "tiempo"}}, fit_seconds=res["tiempo"], status="evaluated", dev_metric=f"macro-F1={res['macro_f1']:.12f}")
+        except ValueError as error:
+            reg.update(status="error", accuracy=None, macro_precision=None, macro_recall=None, macro_f1=None, dev_metric="error", warnings=str(error))
         registro_experimentos.append(reg)
-
     # Marcar los seleccionados
-    # Solo se marcan como seleccionados los mejores de cada algoritmo.
-    # Macro-F1 decidido sobre dev es el único criterio de mejor por familia.
-    for algo, info in mejores_por_algoritmo.items():
-        info["exp"]["selected"] = "yes"
-
-    print("\n" + "=" * 80)
-    print("RESUMEN DE MEJORES CONFIGURACIONES EN VALIDACIÓN (DEV)")
-    print("=" * 80)
-    for algo, info in mejores_por_algoritmo.items():
-        e = info["exp"]
-        print(f"[{algo}] Exp: {e['experiment_id']} | Macro-F1: {e['macro_f1']:.4f} | Acc: {e['accuracy']:.4f}")
-        print(f"       Norm: {e['normalization']} | Rep: {e['representation']} | Params: {e['hyperparameters']}")
-
-    campeon_algo = max(mejores_por_algoritmo.keys(), key=lambda k: mejores_por_algoritmo[k]["f1"])
-    campeon_exp = mejores_por_algoritmo[campeon_algo]["exp"]
-    print(f"\nMODELO CAMPEÓN GLOBAL: {campeon_algo} ({campeon_exp['experiment_id']}) con Macro-F1 = {campeon_exp['macro_f1']:.4f}")
-
-    baseline_candidates = [
-        reg for reg in registro_experimentos
-        if reg["normalization"] == "tokenizado_minimo"
-        and reg["method"] != "LinearSVC+SVD"
-    ]
-    if baseline_candidates:
-        baseline_exp = max(baseline_candidates, key=lambda reg: reg["macro_f1"])
-        baseline_comparison = pd.DataFrame([{
-            "baseline_role": "only_tokenization",
-            "baseline_experiment_id": baseline_exp["experiment_id"],
-            "baseline_method": baseline_exp["method"],
-            "baseline_representation": baseline_exp["representation"],
-            "baseline_hyperparameters": baseline_exp["hyperparameters"],
-            "baseline_macro_f1": round(baseline_exp["macro_f1"], 4),
-            "champion_experiment_id": campeon_exp["experiment_id"],
-            "champion_method": campeon_exp["method"],
-            "champion_representation": campeon_exp["representation"],
-            "champion_hyperparameters": campeon_exp["hyperparameters"],
-            "champion_macro_f1": round(campeon_exp["macro_f1"], 4),
-            "macro_f1_delta": round(campeon_exp["macro_f1"] - baseline_exp["macro_f1"], 4),
-        }])
-        baseline_path = EXPERIMENTACION_DIR / "baseline_comparison.tsv"
-        baseline_comparison.to_csv(baseline_path, sep="\t", index=False)
-        print(f"[OK] Comparación con tokenización mínima guardada en: {baseline_path}")
-
-    exp_df = pd.DataFrame(registro_experimentos)[
-        ["experiment_id", "task", "normalization", "representation", "method", "hyperparameters", "dev_metric", "selected"]
-    ]
-    exp_tsv_path = EXPERIMENTACION_DIR / "experiments.tsv"
-    exp_df.to_csv(exp_tsv_path, sep="\t", index=False)
-    print(f"\n[OK] Registro de {len(exp_df)} experimentos guardado en: {exp_tsv_path}")
-
-    # Guardar classification_metrics.tsv para los mejores de cada algoritmo.
-    metrics_rows = []
-    for algo in ["MultinomialNB", "LogisticRegression", "LinearSVC"]:
-        e = mejores_por_algoritmo[algo]["exp"]
-        metrics_rows.append({
-            "experiment_id": e["experiment_id"],
-            "model": algo,
-            "split": "dev",
-            "accuracy": round(e["accuracy"], 4),
-            "macro_precision": round(e["macro_precision"], 4),
-            "macro_recall": round(e["macro_recall"], 4),
-            "macro_f1": round(e["macro_f1"], 4),
-        })
-
-    metrics_df = pd.DataFrame(metrics_rows)
-    metrics_tsv_path = METRICAS_DIR / "classification_metrics.tsv"
-    metrics_df.to_csv(metrics_tsv_path, sep="\t", index=False)
-    print(f"[OK] Métricas de modelos seleccionados guardadas en: {metrics_tsv_path}")
-
-    # Guardar classification_predictions.tsv para los mejores de cada algoritmo.
-    preds_rows = []
-    for algo in ["MultinomialNB", "LogisticRegression", "LinearSVC"]:
-        e = mejores_por_algoritmo[algo]["exp"]
-        for doc_id, gold, pred in zip(dev_doc_ids, y_dev, e["predicciones"]):
-            preds_rows.append({
-                "experiment_id": e["experiment_id"],
-                "model": algo,
-                "document_id": doc_id,
-                "gold_label": gold,
-                "predicted_label": pred,
-                "split": "dev",
-            })
-
-    preds_df = pd.DataFrame(preds_rows)
-    preds_tsv_path = METRICAS_DIR / "classification_predictions.tsv"
-    preds_df.to_csv(preds_tsv_path, sep="\t", index=False)
-    print(f"[OK] Predicciones de dev guardadas en: {preds_tsv_path}")
-
-    # Generar reportes por clase (classification_report completo) y matrices de confusión
-    per_class_list = []
-    cm_text_blocks = []
-    report_text_blocks = []
-
-    print("\n" + "=" * 80)
-    print("CLASSIFICATION REPORTS EN DEV PARA MODELOS SELECCIONADOS")
-    print("=" * 80)
-
-    for algo in ["MultinomialNB", "LogisticRegression", "LinearSVC"]:
-        e = mejores_por_algoritmo[algo]["exp"]
-        report_str = classification_report(
-            y_dev, e["predicciones"], target_names=classes, digits=4, zero_division=0
-        )
-        print(f"\n--- {algo} ({e['experiment_id']}) | Accuracy: {e['accuracy']:.4f} | Macro-F1: {e['macro_f1']:.4f} ---")
-        print(report_str)
-        report_text_blocks.append(
-            f"=== Classification Report (DEV) - {algo} ({e['experiment_id']}) ===\n"
-            f"Norm: {e['normalization']} | Rep: {e['representation']} | Params: {e['hyperparameters']}\n"
-            f"Accuracy: {e['accuracy']:.4f} | Macro-Precision: {e['macro_precision']:.4f} | "
-            f"Macro-Recall: {e['macro_recall']:.4f} | Macro-F1: {e['macro_f1']:.4f}\n\n"
-            + report_str
-            + "\n\n"
-        )
-
-        report_dict = classification_report(y_dev, e["predicciones"], output_dict=True, zero_division=0)
+    # Solo se marcan como seleccionados los mejores de cada algoritmo
+    # Macro-F1 decidido sobre dev es el único criterio de mejor por familia
+    mejores_por_algoritmo = {}
+    for familia in PARAMETROS:
+        ganador = max((r for r in registro_experimentos if r["model_family"] == familia and r["status"] == "evaluated"), key=lambda r: r["macro_f1"])
+        ganador["selected"] = "yes"
+        mejores_por_algoritmo[familia] = {"f1": ganador["macro_f1"], "exp": ganador}
+    campeon_exp = max((m["exp"] for m in mejores_por_algoritmo.values()), key=lambda r: r["macro_f1"])
+    campeon_exp["is_champion"] = True
+    pd.DataFrame(registro_experimentos).to_csv(EXPERIMENTACION_DIR / "experiments.tsv", sep="\t", index=False)
+    pd.DataFrame([m["exp"] for m in mejores_por_algoritmo.values()]).to_csv(EXPERIMENTACION_DIR / "grid_search_summary.tsv", sep="\t", index=False)
+    (EXPERIMENTACION_DIR / "best_configuration.json").write_text(json.dumps(campeon_exp, ensure_ascii=False, indent=2), encoding="utf-8")
+    metricas_rows, preds_rows, per_class_list, cm_text_blocks, report_text_blocks = [], [], [], [], []
+    for algo, datos in mejores_por_algoritmo.items():
+        e = datos["exp"]
+        pipeline = crear_pipeline(e)
+        res = evaluar_modelo(pipeline, df_docs.loc[train_mask, "text"].tolist(), y_train, df_docs.loc[dev_mask, "text"].tolist(), y_dev)
+        if not np.isclose(res["macro_f1"], e["macro_f1"], atol=1e-8):
+            raise RuntimeError(f"El pipeline de {algo} no reproduce su evaluación dev")
+        # Guardar classification_metrics.tsv para los mejores de cada algoritmo
+        metricas_rows.append({"experiment_id": e["experiment_id"], "model": e["method"], "model_family": algo, "split": "dev", **{k: res[k] for k in ("accuracy", "macro_precision", "macro_recall", "macro_f1")}})
+        # Guardar classification_predictions.tsv para los mejores de cada algoritmo
+        for doc_id, gold, pred in zip(dev_doc_ids, y_dev, res["predicciones"], strict=True):
+            preds_rows.append({"experiment_id": e["experiment_id"], "model": e["method"], "document_id": doc_id, "gold_label": gold, "predicted_label": pred, "split": "dev"})
+        # Generar reportes por clase (classification_report completo) y matrices de confusión
+        reporte = classification_report(y_dev, res["predicciones"], labels=classes, target_names=classes, digits=4, zero_division=0)
+        report_text_blocks.append(f"=== {algo} {e['experiment_id']} DEV ===\n{reporte}\n")
+        detalle = classification_report(y_dev, res["predicciones"], labels=classes, output_dict=True, zero_division=0)
         for cat in classes:
-            if cat in report_dict:
-                per_class_list.append({
-                    "experiment_id": e["experiment_id"],
-                    "model": algo,
-                    "category": cat,
-                    "precision": round(report_dict[cat]["precision"], 4),
-                    "recall": round(report_dict[cat]["recall"], 4),
-                    "f1_score": round(report_dict[cat]["f1-score"], 4),
-                    "support": int(report_dict[cat]["support"]),
-                })
-
-        cm = confusion_matrix(y_dev, e["predicciones"], labels=classes)
-        cm_df = pd.DataFrame(cm, index=classes, columns=classes)
-        cm_text_blocks.append(f"=== Matriz de Confusión - {algo} ({e['experiment_id']}) ===\n" + cm_df.to_string() + "\n\n")
-
-    per_class_df = pd.DataFrame(per_class_list)
-    per_class_path = METRICAS_DIR / "per_class_metrics.tsv"
-    per_class_df.to_csv(per_class_path, sep="\t", index=False)
-    print(f"[OK] Métricas detalladas por clase guardadas en: {per_class_path}")
-
-    reports_path = REPORTES_DIR / "dev_classification_reports.txt"
-    reports_path.write_text("".join(report_text_blocks), encoding="utf-8")
-    print(f"[OK] Classification reports completos de dev guardados en: {reports_path}")
-
-    cm_path = REPORTES_DIR / "confusion_matrices.txt"
-    cm_path.write_text("".join(cm_text_blocks), encoding="utf-8")
-    print(f"[OK] Matrices de confusión guardadas en: {cm_path}")
-
-    return {
-        "mejores": mejores_por_algoritmo,
-        "campeon": campeon_exp,
-        "classes": classes,
-    }
+            per_class_list.append({"experiment_id": e["experiment_id"], "model": e["method"], "split": "dev", "category": cat, "precision": detalle[cat]["precision"], "recall": detalle[cat]["recall"], "f1_score": detalle[cat]["f1-score"], "support": int(detalle[cat]["support"])})
+        cm = pd.DataFrame(confusion_matrix(y_dev, res["predicciones"], labels=classes), index=classes, columns=classes)
+        cm_text_blocks.append(f"=== {algo} {e['experiment_id']} DEV ===\n{cm.to_string()}\n")
+        joblib.dump(pipeline, REPORTES_DIR / f"pipeline_dev_{algo}.joblib")
+    pd.DataFrame(metricas_rows).to_csv(METRICAS_DIR / "classification_metrics.tsv", sep="\t", index=False)
+    pd.DataFrame(preds_rows).to_csv(METRICAS_DIR / "classification_predictions.tsv", sep="\t", index=False)
+    pd.DataFrame(per_class_list).to_csv(METRICAS_DIR / "per_class_metrics.tsv", sep="\t", index=False)
+    (REPORTES_DIR / "dev_classification_reports.txt").write_text("\n".join(report_text_blocks), encoding="utf-8")
+    (REPORTES_DIR / "confusion_matrices.txt").write_text("\n".join(cm_text_blocks), encoding="utf-8")
+    base = max((r for r in validos if r["normalization"] == "tokenizado_minimo"), key=lambda r: r["macro_f1"], default=None)
+    pd.DataFrame([{"baseline_experiment_id": base["experiment_id"] if base else None, "baseline_macro_f1": base["macro_f1"] if base else None, "champion_experiment_id": campeon_exp["experiment_id"], "champion_macro_f1": campeon_exp["macro_f1"], "macro_f1_delta": campeon_exp["macro_f1"] - base["macro_f1"] if base else None, "note": "Comparación de configuraciones completas"}]).to_csv(EXPERIMENTACION_DIR / "baseline_comparison.tsv", sep="\t", index=False)
+    return {"mejores": mejores_por_algoritmo, "campeon": campeon_exp, "classes": classes}
 
 
 if __name__ == "__main__":
-    ejecutar_experimentos()
+    with threadpool_limits(limits=1):
+        ejecutar_experimentos()
 

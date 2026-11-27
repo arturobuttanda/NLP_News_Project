@@ -1,0 +1,247 @@
+{
+  "run_id": "a16cdf3583cafcba",
+  "fingerprint": "a16cdf3583cafcbabd61ad6db51b62f2c1ed381ca4a4a6a26ea11970062d0c29",
+  "corpus": "C:\\Users\\links\\Desktop\\Materias\\Leng. Natural\\Proyecto PLN\\FASE 2\\2. Preprocesamiento (Scrapper, Normalizacion, Vectorial)\\resultados\\1. Combinado\\1. Ind Tokenizado\\N-gramas\\labeled_documents.tsv",
+  "corpus_sha256": "c70f51fbb9ead7f4e698d7851c804583cb31101d171995b2525f39f66c44f931",
+  "documentos": 6637,
+  "particiones": {
+    "train": 4645,
+    "dev": 996,
+    "test": 996
+  },
+  "versiones": {
+    "numpy": "2.5.2",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.9.1",
+    "pandas": "3.0.5",
+    "spacy": "3.8.16",
+    "en_core_web_sm": "3.8.0",
+    "joblib": "1.5.3",
+    "threadpoolctl": "3.6.0",
+    "psutil": "7.2.2"
+  },
+  "codigo": {
+    "train_kmeans.py": "62990c2837b7a9208f1f346652568a9bbd41ba04407f4c167686968a1a380514",
+    "filtro_tematico.py": "8ade1a054489b429f25b91076a83c698e0171100c845acca581249167352e5f6"
+  },
+  "configuracion": {
+    "normalizaciones": [
+      "tokenizado_minimo",
+      "combinado_stop_words",
+      "combinado_lemas",
+      "tokenizado_lemas",
+      "stopwords_lemas",
+      "solo_stop_words",
+      "solo_lematizado"
+    ],
+    "representaciones": [
+      "binary",
+      "frecuencia",
+      "tfidf"
+    ],
+    "ngramas": [
+      "unigramas",
+      "bigramas",
+      "trigramas",
+      "unigramas_bigramas",
+      "unigramas_trigramas",
+      "bigramas_trigramas",
+      "unigramas_bigramas_trigramas"
+    ],
+    "ks": [
+      4,
+      6,
+      8,
+      10,
+      12
+    ],
+    "min_clusters": 6,
+    "min_df": 2,
+    "max_df": 0.95,
+    "max_features": 0,
+    "n_init": 10,
+    "max_iter": 300,
+    "min_coverage": 0.95,
+    "max_cluster_share": 0.5,
+    "min_cluster_fraction": 0.005,
+    "max_editorial_fraction": 0.01,
+    "stability_candidates": 0,
+    "min_stability": 0.3
+  },
+  "estado": "complete",
+  "criterio": "Representación del barrido general; k por codo de inercia train 2..20 con controles dev y estabilidad",
+  "configuraciones_previstas": 1470,
+  "configuraciones_registradas": 1471,
+  "evaluadas": 1471,
+  "ganador": {
+    "experiment_id": "U0320_K09",
+    "task": "clustering",
+    "configuration_key": "906b2c6837980f915ad77cbdb9f67ab061426e2c89ffb278c1236589c51e9d98",
+    "run_id": "a16cdf3583cafcba",
+    "normalization": "combinado_stop_words",
+    "representation": "frecuencia unigramas_bigramas",
+    "representation_name": "frecuencia",
+    "ngram": "unigramas_bigramas",
+    "method": "KMeans+SVD(100)",
+    "svd_components": 100,
+    "k": 9,
+    "matrix_key": "f6e435704293809f51b7242e63727e9f8d51eab9ddd52276d2d9675e0757a971",
+    "hyperparameters": "k=9, init=k-means++, n_init=10, max_iter=300, random_state=0, L2=pre+post, filtro_periodistico=True",
+    "configuration_role": "processed",
+    "selected": "yes",
+    "coverage_train": 0.9997847147470398,
+    "coverage_dev": 1.0,
+    "eligible": true,
+    "silhouette": 0.054883655647270047,
+    "ari": 0.1492509281527162,
+    "nmi": 0.29386710518800124,
+    "domain_feature_filter": true,
+    "train_sizes": "[214, 654, 559, 294, 123, 192, 2047, 424, 137]",
+    "dev_sizes": "[47, 160, 120, 64, 21, 43, 402, 106, 33]",
+    "largest_cluster_share": 0.44078380706287684,
+    "largest_dev_cluster_share": 0.4036144578313253,
+    "min_train_cluster_size": 123,
+    "occupied_dev_clusters": 9,
+    "rejection_reason": "",
+    "status": "evaluated",
+    "editorial_fraction_train": 0.0,
+    "editorial_fraction_dev": 0.0,
+    "stability_ari": 0.6508301008787913,
+    "stability_seeds": "0,1,2",
+    "selection_stage": "codo_train_2_20"
+  },
+  "metricas": [
+    {
+      "split": "train",
+      "documents": 4645,
+      "represented_documents": 4644,
+      "coverage": 0.9997847147470398,
+      "sizes": "[214, 654, 559, 294, 123, 192, 2047, 424, 137]",
+      "silhouette": 0.04826807220295164,
+      "ari": 0.13015689622136284,
+      "nmi": 0.2758769345454021,
+      "experiment_id": "U0320_K09",
+      "run_id": "a16cdf3583cafcba"
+    },
+    {
+      "split": "dev",
+      "documents": 996,
+      "represented_documents": 996,
+      "coverage": 1.0,
+      "sizes": "[47, 160, 120, 64, 21, 43, 402, 106, 33]",
+      "silhouette": 0.054883655647270047,
+      "ari": 0.1492509281527162,
+      "nmi": 0.29386710518800124,
+      "experiment_id": "U0320_K09",
+      "run_id": "a16cdf3583cafcba"
+    },
+    {
+      "split": "test",
+      "documents": 996,
+      "represented_documents": 996,
+      "coverage": 1.0,
+      "sizes": "[48, 132, 120, 84, 27, 37, 401, 103, 44]",
+      "silhouette": 0.05567499300177901,
+      "ari": 0.14587979679583088,
+      "nmi": 0.2866951853145158,
+      "experiment_id": "U0320_K09",
+      "run_id": "a16cdf3583cafcba"
+    }
+  ],
+  "configuraciones_barrido": 1470,
+  "adopcion_codo": {
+    "estado": "complete",
+    "fecha_utc": "2026-11-26T22:25:03.940531+00:00",
+    "base_experiment": {
+      "experiment_id": "U0320",
+      "task": "clustering",
+      "configuration_key": "d2504092df31affd398e95acef616be2650ecfe775979b02027693e1a0e5ba59",
+      "run_id": "a16cdf3583cafcba",
+      "normalization": "combinado_stop_words",
+      "representation": "frecuencia unigramas_bigramas",
+      "representation_name": "frecuencia",
+      "ngram": "unigramas_bigramas",
+      "method": "KMeans+SVD(100)",
+      "svd_components": 100,
+      "k": 12,
+      "matrix_key": "f6e435704293809f51b7242e63727e9f8d51eab9ddd52276d2d9675e0757a971",
+      "hyperparameters": "k=12, init=k-means++, n_init=10, max_iter=300, random_state=0, L2=pre+post, filtro_periodistico=True",
+      "configuration_role": "processed",
+      "selected": "yes",
+      "coverage_train": 0.9997847147470398,
+      "coverage_dev": 1.0,
+      "eligible": true,
+      "silhouette": 0.06871612070238603,
+      "ari": 0.16813179313347368,
+      "nmi": 0.290779342962361,
+      "domain_feature_filter": true,
+      "train_sizes": "[506, 383, 439, 179, 1209, 340, 816, 136, 257, 70, 210, 99]",
+      "dev_sizes": "[132, 71, 99, 42, 223, 81, 176, 34, 52, 20, 43, 23]",
+      "largest_cluster_share": 0.2603359173126615,
+      "largest_dev_cluster_share": 0.22389558232931728,
+      "min_train_cluster_size": 70,
+      "occupied_dev_clusters": 12,
+      "rejection_reason": "",
+      "status": "evaluated",
+      "editorial_fraction_train": 0.0,
+      "editorial_fraction_dev": 0.0,
+      "stability_ari": 0.41962042681092865,
+      "stability_seeds": "0,1,2"
+    },
+    "k_final": 9,
+    "criterion": "codo_train_2_20",
+    "fit_split": "train",
+    "validation_split": "dev",
+    "test_used_for_selection": false,
+    "stability_seed_aris": [
+      0.6954422027317817,
+      0.6062179990258009
+    ],
+    "codigo_sha256": "62990c2837b7a9208f1f346652568a9bbd41ba04407f4c167686968a1a380514",
+    "previous_pipeline_sha256": "835f39b3552345c1f48a744aca51cc301b7abe6c1b9e248b53795f33ac42324d",
+    "final_pipeline_sha256": "a0dc2d2338ebc762bd847080cc22dbc6fc27e9e14b3698653ebe452e62a58cfd",
+    "diagnostic_curve_sha256": "c72afc79411e6ac19a5f76d3ac709b3c9aa2d505097119af3fb072e1d646ea4b",
+    "elapsed_seconds": 8.625,
+    "note": "La representación proviene del barrido completo; k se adopta después mediante el codo. Test ya tuvo una evaluación histórica con k=12 y no es un holdout nuevo.",
+    "codigo_ejecucion_sha256": "3bf70c536189133f314350ae36b84b247893d03300419b260360aba8ee2e388f",
+    "mantenimiento_codigo": "Funciones integradas en train_kmeans.py y transformadores movidos a filtro_tematico.py. Predicciones verificadas sin reajustar modelos.",
+    "codigo_ejecucion_original_sha256": "3bf70c536189133f314350ae36b84b247893d03300419b260360aba8ee2e388f"
+  },
+  "codigo_entrenamiento_original": {
+    "train_kmeans.py": "5b4b504b7f72bbc0054e5cbdc42c580fc0df852a63999b6e486f310d10defa7d",
+    "normalizacion_especifica.py": "432ad95a5d3306797ab052d7d74fd62eaa5ab9e5189d6ec38a5d183c66293276",
+    "filtro_tematico.py": "120e33ea89f5a582621f14c9fb28aed9f86577294f68b63107bc41182cd5ad87"
+  },
+  "reorganizacion_programas": {
+    "tipo": "Integración del codo en train_kmeans y normalización en filtro_tematico",
+    "sin_reentrenamiento": true,
+    "predicciones_identicas": true,
+    "modelos": [
+      {
+        "task": "No Supervisada",
+        "file": "pipeline_kmeans.joblib",
+        "before": "f8644e8dcefd8b374a8a8600554593b5426c6ba265151a07bce05844890642fe",
+        "after": "a0dc2d2338ebc762bd847080cc22dbc6fc27e9e14b3698653ebe452e62a58cfd",
+        "verified_documents": 6637
+      }
+    ]
+  },
+  "documentacion_codigo": {
+    "solo_comentarios": true,
+    "ast_identico": true,
+    "funciones_comentadas": {
+      "No Supervisada\\programas\\filtro_tematico.py": 16,
+      "No Supervisada\\programas\\inspect_results.py": 9,
+      "No Supervisada\\programas\\train_kmeans.py": 21,
+      "Supervisada\\programas\\error_analysis.py": 3,
+      "Supervisada\\programas\\evaluate_final.py": 1,
+      "Supervisada\\programas\\inspect_results.py": 2,
+      "Supervisada\\programas\\protocolo_supervisado.py": 12,
+      "Supervisada\\programas\\train_classifiers.py": 6
+    },
+    "huellas_previas": {
+      "train_kmeans.py": "1124e094049112ab3fd9d9e12cf3fc519d8dac7aaf3ced32e2ebdc829d48a1f7",
+      "filtro_tematico.py": "f9a2fefb58f25e82fa90cf0cc3d57e53866b79d88ec0b41db30335ef1b3329fe"
+    }
+  }
+}

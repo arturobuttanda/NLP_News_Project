@@ -1,0 +1,70 @@
+{
+  "run_id": "a16cdf3583cafcba",
+  "experiment_id": "U0320_K09",
+  "criterio": "Revisión de diez términos y dos representantes train por grupo. Categorías y test no deciden k; los temas son propuestas cualitativas.",
+  "grupos": [
+    {
+      "cluster_id": 0,
+      "tema_propuesto": "Inteligencia artificial y aplicaciones tecnológicas",
+      "calidad": "tematico",
+      "observacion": "Los representantes tratan ransomware apoyado en IA y filtros generados mediante IA. Los términos ai, intelligence, artificial y agents sostienen el tema; agrupa aplicaciones distintas.",
+      "representantes_train": "N5124, N2687"
+    },
+    {
+      "cluster_id": 1,
+      "tema_propuesto": "Investigación científica y biomédica amplia",
+      "calidad": "mixto",
+      "observacion": "Un representante trata regeneración dental y otro hidrógeno en materiales. Aunque dominan términos biomédicos, incluye ciencias físicas y otras áreas; no es un grupo exclusivamente médico.",
+      "representantes_train": "N3338, N2926"
+    },
+    {
+      "cluster_id": 2,
+      "tema_propuesto": "Deportes con contaminación de entidades tecnológicas",
+      "calidad": "mixto",
+      "observacion": "Los representantes corresponden a fútbol y béisbol y predominan league, game y season. Nvidia y Huang entre los diez términos indican mezcla temática residual que el codo no resuelve.",
+      "representantes_train": "N1473, N3857"
+    },
+    {
+      "cluster_id": 3,
+      "tema_propuesto": "Política y regulación británica",
+      "calidad": "tematico",
+      "observacion": "Los representantes describen cargos aeroportuarios y objetivos de vehículos eléctricos. Gobierno, Labour y UK conectan políticas de sectores distintos en Reino Unido.",
+      "representantes_train": "N0234, N2789"
+    },
+    {
+      "cluster_id": 4,
+      "tema_propuesto": "Política climática y negociaciones internacionales",
+      "calidad": "tematico",
+      "observacion": "Los representantes describen la cumbre COP31 y mensajes políticos sobre clima. Climate, summit y talks sustentan la temática climática.",
+      "representantes_train": "N3500, N5771"
+    },
+    {
+      "cluster_id": 5,
+      "tema_propuesto": "Trump y política estadounidense",
+      "calidad": "tematico",
+      "observacion": "Los representantes hablan de investigaciones y actores políticos en torno a Trump. Agrupa varias noticias por actor y administración, no un solo acontecimiento.",
+      "representantes_train": "N4994, N4711"
+    },
+    {
+      "cluster_id": 6,
+      "tema_propuesto": "Grupo residual heterogéneo",
+      "calidad": "residual",
+      "observacion": "Reúne 2047 documentos train (44.08 % de los representados). Los representantes tratan inundaciones y abuso de mensajería en aplicaciones de reventa; los términos space, children, india, court y bank confirman diversidad. Supera los controles numéricos pero su coherencia es débil; no debe presentarse como un tema único.",
+      "representantes_train": "N6127, N4705"
+    },
+    {
+      "cluster_id": 7,
+      "tema_propuesto": "Cine, música y entretenimiento",
+      "calidad": "tematico",
+      "observacion": "Los representantes describen una reseña de álbum y una banda sonora. Film, music, movie y album indican un ámbito cultural amplio.",
+      "representantes_train": "N6300, N4348"
+    },
+    {
+      "cluster_id": 8,
+      "tema_propuesto": "Salud pública y servicios sanitarios",
+      "calidad": "tematico",
+      "observacion": "Los representantes tratan financiación de atención sanitaria en Irak y continuidad de servicios durante COVID-19. El grupo conserva concentración en fuentes institucionales; no representa necesariamente un único periodo.",
+      "representantes_train": "N3423, N3422"
+    }
+  ]
+}

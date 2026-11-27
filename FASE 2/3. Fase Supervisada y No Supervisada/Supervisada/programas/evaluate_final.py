@@ -1,249 +1,133 @@
-"""Evaluación final del modelo campeón sobre la partición test.
+"""Evaluación final del modelo campeón sobre la partición test
 
-Protocolo estricto:
-1. Reajusta el modelo campeón exclusivamente con train + dev (sin test).
-2. Evalúa UNA SOLA VEZ sobre la partición test.
-3. Agrega la fila experiment_id="test" en classification_metrics.tsv y classification_predictions.tsv.
-4. Genera la matriz de confusión final de test.
+Reajusta el pipeline completo con train + dev sin incorporar test
+La configuración se selecciona por Macro-F1 dev y se conserva fija
+Guarda métricas, predicciones, resultados por clase y matriz de confusión test
 """
-
-import sys
+import json
+from builtins import FileNotFoundError
 from pathlib import Path
+
+import joblib
 import numpy as np
 import pandas as pd
-from scipy.sparse import load_npz, vstack
-from sklearn.linear_model import LogisticRegression
-from sklearn.naive_bayes import MultinomialNB
-from sklearn.svm import LinearSVC
-from sklearn.metrics import (
-    accuracy_score,
-    classification_report,
-    confusion_matrix,
-    f1_score,
-    precision_score,
-    recall_score,
-)
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score, precision_score, recall_score
+from threadpoolctl import threadpool_limits
+from train_classifiers import cargar_y_auditar_etiquetas, crear_pipeline
 
 TASK_DIR = Path(__file__).resolve().parents[1]
-ROOT_DIR = Path(__file__).resolve().parents[3]
-PREPROCESSING_RESULTS_DIR = ROOT_DIR / "2. Preprocesamiento (Scrapper, Normalizacion, Vectorial)" / "resultados"
-# Ruta de compatibilidad para la representación lematizada vigente.
-CORPUS_DIR = (
-    PREPROCESSING_RESULTS_DIR
-    / "1. Combinado"
-    / "1.4 Stop words Lematizado"
-    / "Frecuencia"
-    / "unigramas"
-)
-DATA_PROCESSED_DIR = ROOT_DIR / "data" / "processed"
 RESULTADOS_DIR = TASK_DIR / "resultados"
 EXPERIMENTACION_DIR = RESULTADOS_DIR / "01_experimentacion"
 METRICAS_DIR = RESULTADOS_DIR / "02_metricas_y_predicciones"
 REPORTES_DIR = RESULTADOS_DIR / "03_reportes"
-SEMILLA = 0
 
 
 def evaluar_en_test():
-    """Reentrena el campeón con train+dev y evalúa test una sola vez."""
+    """Reentrena el campeón con train+dev y conserva una evaluación test ya completada"""
     exp_path = EXPERIMENTACION_DIR / "experiments.tsv"
     metrics_path = METRICAS_DIR / "classification_metrics.tsv"
     preds_path = METRICAS_DIR / "classification_predictions.tsv"
-    # Las etiquetas y el orden de filas provienen de la misma corrida vectorial.
-    docs_path = (
-        PREPROCESSING_RESULTS_DIR
-        / "1. Combinado"
-        / "1. Ind Tokenizado"
-        / "N-gramas"
-        / "labeled_documents.tsv"
-    )
-    if not docs_path.exists():
-        docs_path = DATA_PROCESSED_DIR / "labeled_documents.tsv"
+
 
     if not exp_path.exists():
-        print("Error: experiments.tsv no existe. Ejecuta primero train_classifiers.py")
-        sys.exit(1)
-
-    df_exp = pd.read_csv(exp_path, sep="\t")
-    # Selección global: solo se consideran los mejores marcados por familia.
-    # Test no participa en esta selección.
+        raise FileNotFoundError("Primero debes ejecutar train_classifiers.py")
+    df_exp = pd.read_csv(exp_path, sep="\t", keep_default_na=False)
+    # Selección global: solo se consideran los mejores marcados por familia
     seleccionados = df_exp[df_exp["selected"] == "yes"].copy()
+
+
     if seleccionados.empty:
-        seleccionados = df_exp.copy()
-
-    # Seleccionar el mejor candidato por el Macro-F1 registrado en dev.
-    seleccionados["f1_val"] = seleccionados["dev_metric"].str.extract(r"macro-F1=([\d\.]+)").astype(float)
-    campeon_row = seleccionados.sort_values(by="f1_val", ascending=False).iloc[0]
-
+        raise ValueError("No hay ganadores de familia seleccionados")
+    # Seleccionar el mejor candidato por el Macro-F1 registrado en dev
+    # Se usa el valor numérico completo, no la cadena redondeada de dev_metric
+    seleccionados["f1_val"] = pd.to_numeric(seleccionados["macro_f1"], errors="raise")
+    campeon_row = seleccionados.sort_values(by="f1_val", ascending=False, kind="stable").iloc[0] #El campeon al ordenarlo queda en 1ra posicion
     campeon_id = campeon_row["experiment_id"]
     metodo = campeon_row["method"]
-    norm = campeon_row["normalization"]
-    rep = campeon_row["representation"]
-    hparams = campeon_row["hyperparameters"]
-    f1_dev = campeon_row["f1_val"]
-
-    print("=" * 80)
-    print("EVALUACIÓN FINAL EN TEST DEL MODELO CAMPEÓN")
-    print("=" * 80)
-    print(f"Modelo Campeón:       {metodo} ({campeon_id})")
-    print(f"Normalización:        {norm}")
-    print(f"Representación:       {rep}")
-    print(f"Hiperparámetros:      {hparams}")
-    print(f"Desempeño Dev (F1):   {f1_dev:.4f}")
-
-    # Determinar ruta de matrices
-    norm_map = {
-        "tokenizado": "1. Combinado/1. Ind Tokenizado",
-        "tokenizado_minimo": "1. Combinado/1. Ind Tokenizado",
-        "stop_words": "2. Individual/2. Ind Stop words",
-        "combinado_stop_words": "1. Combinado/1.1 Comb Stop words",
-        "combinado_lemas": "1. Combinado/1.2 Comb Lematizado",
-        "tokenizado_lemas": "1. Combinado/1.3 Tokenizado Lematizado",
-        "stopwords_lemas": "1. Combinado/1.4 Stop words Lematizado",
-        "solo_stop_words": "2. Individual/2. Ind Stop words",
-        "lematizado": "2. Individual/3. Ind Lematizado",
-        "solo_lematizado": "2. Individual/3. Ind Lematizado",
-    }
-    # extraer representación y n-grama
-    partes_rep = rep.split(" ", 1)
-    rep_nombre = partes_rep[0]
-    rep_map = {"binary": "Binario", "frecuencia": "Frecuencia", "tfidf": "TD IDF"}
-    ngram_nombre = partes_rep[1] if len(partes_rep) > 1 else "unigramas"
-
-    matriz_dir = (
-        PREPROCESSING_RESULTS_DIR
-        / norm_map.get(norm, norm)
-        / rep_map.get(rep_nombre, rep_nombre)
-        / ngram_nombre
-    )
-    # Compatibilidad con estructuras históricas antiguas.
-    if not (matriz_dir / "X_train.npz").exists():
-        matriz_dir = (
-        ROOT_DIR
-        / "fase_2_aprendizaje"
-        / "matrices"
-        / norm_map.get(norm, norm)
-        / rep_map.get(rep_nombre, rep_nombre)
-        / "20261111T024437810514Z"
-        / ngram_nombre
-        )
-    if not (matriz_dir / "X_train.npz").exists():
-        matriz_dir = CORPUS_DIR
-
-    print(f"Cargando matrices desde: {matriz_dir}")
-    X_train = load_npz(matriz_dir / "X_train.npz")
-    X_dev = load_npz(matriz_dir / "X_dev.npz")
-    X_test = load_npz(matriz_dir / "X_test.npz")
-
-    df_docs = pd.read_csv(docs_path, sep="\t")
-    y_train = df_docs.loc[df_docs["split"] == "train", "category"].values
-    y_dev = df_docs.loc[df_docs["split"] == "dev", "category"].values
-    y_test = df_docs.loc[df_docs["split"] == "test", "category"].values
-    test_doc_ids = df_docs.loc[df_docs["split"] == "test", "document_id"].values
-    classes = sorted(list(set(y_train)))
-
-    # Unión estricta: se concatenan train y dev, pero test permanece fuera del ajuste.
-    X_train_dev = vstack([X_train, X_dev])
-    y_train_dev = np.concatenate([y_train, y_dev])
-    print(f"Matriz reentrenamiento (train + dev): {X_train_dev.shape}")
-    print(f"Matriz evaluación final (test):        {X_test.shape}")
-
+    config = campeon_row.to_dict()
+    config.pop("f1_val", None)
+    # Las etiquetas y el orden de filas provienen del mismo corpus etiquetado
+    df_docs = cargar_y_auditar_etiquetas()
+    train_mask = df_docs["split"] == "train"
+    dev_mask = df_docs["split"] == "dev"
+    test_mask = df_docs["split"] == "test"
+    # Unión estricta: se concatenan train y dev, pero test permanece fuera del ajuste
+    fit_mask = train_mask | dev_mask
+    y_train_dev = df_docs.loc[fit_mask, "category"].to_numpy()
+    y_test = df_docs.loc[test_mask, "category"].to_numpy()
+    test_doc_ids = df_docs.loc[test_mask, "document_id"].to_numpy()
+    fit_doc_ids = df_docs.loc[fit_mask, "document_id"].tolist()
+    classes = sorted(set(y_train_dev))
+    if set(fit_doc_ids) & set(test_doc_ids):
+        raise ValueError("Se encontraron documentos test dentro del ajuste final")
+    model_path = REPORTES_DIR / "pipeline_final.joblib"
+    fit_path = REPORTES_DIR / "final_fit.json"
     # Reconstrucción del modelo con hiperparámetros óptimos
-    if metodo == "LinearSVC":
-        # extraer C
-        c_val = float(hparams.split("C=")[-1].split(",")[0])
-        modelo_final = LinearSVC(C=c_val, max_iter=3000, random_state=SEMILLA)
-    elif metodo == "LogisticRegression":
-        c_val = float(hparams.split("C=")[-1].split(",")[0])
-        modelo_final = LogisticRegression(C=c_val, max_iter=1000, random_state=SEMILLA)
-    elif metodo == "MultinomialNB":
-        alpha_val = float(hparams.split("alpha=")[-1].split(",")[0])
-        modelo_final = MultinomialNB(alpha=alpha_val)
-    else:
-        raise ValueError(f"Método desconocido: {metodo}")
-
-    print(f"Ajustando {metodo} sobre train + dev...")
-    # Los hiperparámetros congelados se usan, pero el modelo final aprende una vez más.
-    modelo_final.fit(X_train_dev, y_train_dev)
-
-    print("Evaluando predicciones sobre test...")
-    y_pred_test = modelo_final.predict(X_test)
-
+    # crear_pipeline toma el alpha o C de parameter_value y conserva la representación elegida
+    modelo_final = crear_pipeline(config)
+    # Si ya hay una evaluación test completa del mismo modelo, no se repite
+    if model_path.exists() and fit_path.exists() and metrics_path.exists() and preds_path.exists():
+        fit_guardado = json.loads(fit_path.read_text(encoding="utf-8"))
+        metricas_guardadas = pd.read_csv(metrics_path, sep="\t", keep_default_na=False)
+        predicciones_guardadas = pd.read_csv(preds_path, sep="\t", dtype=str, keep_default_na=False)
+        test_guardado = predicciones_guardadas.loc[predicciones_guardadas["split"] == "test"]
+        fila_test = metricas_guardadas.loc[metricas_guardadas["split"] == "test"]
+        pipeline_guardado = joblib.load(model_path)
+        mismos_pasos = [n for n, _ in pipeline_guardado.steps] == [n for n, _ in modelo_final.steps]
+        mismos_parametros = mismos_pasos and all(type(pipeline_guardado.named_steps[n]) is type(paso) and pipeline_guardado.named_steps[n].get_params(deep=False) == paso.get_params(deep=False) for n, paso in modelo_final.steps)
+        mismos_ids = test_guardado.document_id.is_unique and set(test_guardado.document_id) == set(test_doc_ids)
+        mismas_etiquetas = mismos_ids and test_guardado.set_index("document_id").loc[test_doc_ids, "gold_label"].tolist() == y_test.tolist()
+        if mismos_parametros and mismas_etiquetas and set(fit_guardado.get("fit_document_ids", [])) == set(fit_doc_ids) and fit_guardado.get("test_en_fit") is False and len(fila_test) == 1:
+            print(f"Test ya evaluado para {campeon_id}; se conserva el resultado existente", flush=True)
+            return fila_test.iloc[0].to_dict()
+    print(f"Ajustando {metodo} ({campeon_id}) con {len(fit_doc_ids)} documentos train + dev", flush=True)
+    # Los hiperparámetros congelados se usan, pero el modelo final aprende una vez más
+    # Aquí se reajustan también vocabulario, IDF y SVD cuando corresponda
+    modelo_final.fit(df_docs.loc[fit_mask, "text"].tolist(), y_train_dev)
+    y_pred_test = modelo_final.predict(df_docs.loc[test_mask, "text"].tolist())
     # Métricas finales
-    acc_test = accuracy_score(y_test, y_pred_test)
-    prec_test = precision_score(y_test, y_pred_test, average="macro", zero_division=0)
-    rec_test = recall_score(y_test, y_pred_test, average="macro", zero_division=0)
-    f1_test = f1_score(y_test, y_pred_test, average="macro", zero_division=0)
-
-    print("\n" + "=" * 80)
-    print("RESULTADOS FINALES EN TEST (TEST SCORES)")
-    print("=" * 80)
-    print(f"Accuracy:        {acc_test:.4f}")
-    print(f"Macro-Precision: {prec_test:.4f}")
-    print(f"Macro-Recall:    {rec_test:.4f}")
-    print(f"Macro-F1:        {f1_test:.4f}")
-    print("=" * 80)
-
+    acc_test = float(accuracy_score(y_test, y_pred_test))
+    prec_test = float(precision_score(y_test, y_pred_test, labels=classes, average="macro", zero_division=0))
+    rec_test = float(recall_score(y_test, y_pred_test, labels=classes, average="macro", zero_division=0))
+    f1_test = float(f1_score(y_test, y_pred_test, labels=classes, average="macro", zero_division=0))
     # Actualizar classification_metrics.tsv
-    df_metrics = pd.read_csv(metrics_path, sep="\t")
-    # eliminar fila test si ya existiera
-    df_metrics = df_metrics[df_metrics["experiment_id"] != "test"]
-
-    test_metric_row = pd.DataFrame([{
-        "experiment_id": "test",
-        "model": metodo,
-        "split": "test",
-        "accuracy": round(acc_test, 4),
-        "macro_precision": round(prec_test, 4),
-        "macro_recall": round(rec_test, 4),
-        "macro_f1": round(f1_test, 4),
-    }])
-    df_metrics = pd.concat([df_metrics, test_metric_row], ignore_index=True)
-    df_metrics.to_csv(metrics_path, sep="\t", index=False)
-    print(f"[OK] Fila 'test' añadida a: {metrics_path}")
-
+    df_metrics = pd.read_csv(metrics_path, sep="\t", keep_default_na=False)
+    # Eliminar fila test si ya existiera
+    df_metrics = df_metrics[df_metrics["split"] != "test"]
+    test_metric_row = {"experiment_id": "test", "selected_experiment_id": campeon_id, "model": metodo, "model_family": config["model_family"], "split": "test", "accuracy": acc_test, "macro_precision": prec_test, "macro_recall": rec_test, "macro_f1": f1_test}
+    pd.concat([df_metrics, pd.DataFrame([test_metric_row])], ignore_index=True).to_csv(metrics_path, sep="\t", index=False)
     # Actualizar classification_predictions.tsv
-    df_preds = pd.read_csv(preds_path, sep="\t")
-    df_preds = df_preds[df_preds["experiment_id"] != "test"]
-
+    df_preds = pd.read_csv(preds_path, sep="\t", dtype=str, keep_default_na=False)
+    df_preds = df_preds[df_preds["split"] != "test"]
+    # Se conserva una fila por noticia del conjunto test
     test_preds_rows = []
-    # Se conserva una fila por noticia del conjunto test.
-    for doc_id, gold, pred in zip(test_doc_ids, y_test, y_pred_test):
-        # Cada fila conserva el ID, la etiqueta real y la predicción final.
-        test_preds_rows.append({
-            "experiment_id": "test",
-            "model": metodo,
-            "document_id": doc_id,
-            "gold_label": gold,
-            "predicted_label": pred,
-            "split": "test",
-        })
-    df_test_preds = pd.DataFrame(test_preds_rows)
-    df_preds = pd.concat([df_preds, df_test_preds], ignore_index=True)
-    df_preds.to_csv(preds_path, sep="\t", index=False)
-    print(f"[OK] Predicciones de test añadidas a: {preds_path}")
-
+    for doc_id, gold, pred in zip(test_doc_ids, y_test, y_pred_test, strict=True):
+        # Cada fila conserva el ID, la etiqueta real y la predicción final
+        test_preds_rows.append({"experiment_id": "test", "selected_experiment_id": campeon_id, "model": metodo, "document_id": doc_id, "gold_label": gold, "predicted_label": pred, "split": "test"})
+    pd.concat([df_preds, pd.DataFrame(test_preds_rows)], ignore_index=True).to_csv(preds_path, sep="\t", index=False)
     # Reporte por clase en test
-    print("\nReporte por Clase en Test:")
-    print(classification_report(y_test, y_pred_test, target_names=classes, digits=4))
-
+    reporte = classification_report(y_test, y_pred_test, labels=classes, target_names=classes, digits=4, zero_division=0)
+    REPORTES_DIR.mkdir(parents=True, exist_ok=True)
+    (REPORTES_DIR / "test_classification_report.txt").write_text(reporte, encoding="utf-8")
+    detalle = classification_report(y_test, y_pred_test, labels=classes, output_dict=True, zero_division=0)
+    per_class_path = METRICAS_DIR / "per_class_metrics.tsv"
+    per_class = pd.read_csv(per_class_path, sep="\t", keep_default_na=False)
+    per_class = per_class.loc[per_class["split"] != "test"]
+    nuevas = [{"experiment_id": "test", "model": metodo, "split": "test", "category": cat, "precision": detalle[cat]["precision"], "recall": detalle[cat]["recall"], "f1_score": detalle[cat]["f1-score"], "support": int(detalle[cat]["support"])} for cat in classes]
+    pd.concat([per_class, pd.DataFrame(nuevas)], ignore_index=True).to_csv(per_class_path, sep="\t", index=False)
     # Matriz de confusión en test (reemplaza bloque previo de test si existiera)
-    cm_test = confusion_matrix(y_test, y_pred_test, labels=classes)
-    cm_df = pd.DataFrame(cm_test, index=classes, columns=classes)
+    cm_df = pd.DataFrame(confusion_matrix(y_test, y_pred_test, labels=classes), index=classes, columns=classes)
     cm_path = REPORTES_DIR / "confusion_matrices.txt"
-    marcador_test = "=== Matriz de Confusión Final en TEST"
     contenido_previo = cm_path.read_text(encoding="utf-8") if cm_path.exists() else ""
-    if marcador_test in contenido_previo:
-        contenido_previo = contenido_previo.split(marcador_test)[0].rstrip()
-    nuevo_contenido = (
-        contenido_previo
-        + f"\n\n=== Matriz de Confusión Final en TEST - {metodo} (experiment_id=test) ===\n"
-        + cm_df.to_string()
-        + "\n"
-    )
-    cm_path.write_text(nuevo_contenido, encoding="utf-8")
-    print(f"[OK] Matriz de confusión de test guardada en: {cm_path}")
+    for marcador in ("=== EVALUACION FINAL TEST ===", "=== Matriz de Confusión Final en TEST"):
+        contenido_previo = contenido_previo.split(marcador)[0].rstrip()
+    cm_path.write_text(contenido_previo + f"\n\n=== Matriz de Confusión Final en TEST - {metodo} ===\n" + cm_df.to_string() + "\n", encoding="utf-8")
+    joblib.dump(modelo_final, model_path)
+    fit_path.write_text(json.dumps({"fit_document_ids": fit_doc_ids, "test_en_fit": False, "selected_experiment_id": campeon_id}, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(reporte, flush=True)
+    return test_metric_row
 
 
 if __name__ == "__main__":
-    evaluar_en_test()
-
+    with threadpool_limits(limits=1):
+        evaluar_en_test()
