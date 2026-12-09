@@ -119,6 +119,7 @@ for col in df.columns:
 
 # 6. Exportación a nuevo archivo TSV
 print(f"\n[5/6] Guardando corpus normalizado en: {output_path}")
+output_path.parent.mkdir(parents=True, exist_ok=True)
 df.to_csv(output_path, sep='\t', index=False, encoding='utf-8')
 print("Archivo guardado exitosamente.")
 print(f"Registros finales: {len(df)}")

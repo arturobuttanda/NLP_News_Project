@@ -38,6 +38,8 @@ def evaluate_retrieval(
     print(f"      Configuración del Sistema: Contenido={content.upper()} | Feature={feature.upper()} | Modelo={representation.upper()}")
     
     rankings_records = []
+    details_records = []
+    normalized_records = []
     for _, qrow in queries_df.iterrows():
         qid = str(qrow['query_id'])
         qtext = str(qrow['query'])
@@ -52,16 +54,21 @@ def evaluate_retrieval(
         )
         
         # Extraer Top 10 predichos y asignar juicios
+        normalized_records.append({"query_id": qid, "query": qtext,
+                                   "normalized_query": res["normalized_query"],
+                                   "elapsed_seconds": res["elapsed_seconds"],
+                                   "vocab_size": res["vocab_size"]})
         retrieved_docs = res['results']
         for r in retrieved_docs:
             rank = r['rank']
             did = str(r['id'])
             score = r['score']
+            details_records.append({"query_id": qid, "query": qtext, **r})
             rankings_records.append({
                 "query_id": qid,
                 "document_id": did,
                 "rank": rank,
-                "score": round(score, 4)
+                "score": score
             })
 
     results_dir = Path(results_dir)
@@ -73,6 +80,8 @@ def evaluate_retrieval(
     print("\n[2/3] Guardando predicciones de ranking en: ", rankings_path)
     rankings_df = pd.DataFrame(rankings_records)
     rankings_df.to_csv(rankings_path, sep='\t', index=False, encoding='utf-8')
+    pd.DataFrame(details_records).to_csv(results_dir / "query_results.tsv", sep="\t", index=False, encoding="utf-8")
+    pd.DataFrame(normalized_records).to_csv(results_dir / "normalized_queries.tsv", sep="\t", index=False, encoding="utf-8")
     print(f"      Archivo guardado exitosamente con {len(rankings_df)} filas (15 queries x 10 ranks).")
 
     # 3. Generar reporte cuantitativo con el evaluador oficial del proyecto
@@ -81,7 +90,8 @@ def evaluate_retrieval(
     official_rankings, official_qrels = load_files(rankings_path, QRELS_PATH)
     validate(official_rankings, official_qrels)
     eval_df, mean = evaluate(official_rankings, official_qrels)
-    eval_df.to_csv(eval_results_path, sep='\t', index=False, encoding='utf-8', float_format='%.6f')
+    eval_df.to_csv(eval_results_path, sep='\t', index=False, encoding='utf-8', float_format='%.10f')
+    pd.DataFrame([mean]).to_csv(results_dir / "summary_metrics.tsv", sep="\t", index=False, float_format="%.10f")
     display_df = eval_df.merge(
         queries_df[["query_id", "difficulty_level", "query"]],
         on="query_id",
@@ -125,6 +135,7 @@ def evaluate_retrieval(
                    2: "Level 2: Medium (Lexical variation)", 
                    3: "Level 3: Hard (Semantic / Limited overlap)"}
     diff_summary['difficulty_name'] = diff_summary['difficulty_level'].map(diff_labels)
+    diff_summary.to_csv(results_dir / "difficulty_summary.tsv", sep="\t", index=False, float_format="%.10f")
     for _, drow in diff_summary.iterrows():
         print(f"--> {drow['difficulty_name']}")
         print(f"    P@10: {drow['P@10']:.4f} | R@10: {drow['R@10']:.4f} | F1: {drow['F1@10']:.4f} | MRR: {drow['RR']:.4f} | nDCG@10: {drow['nDCG@10']:.4f}")

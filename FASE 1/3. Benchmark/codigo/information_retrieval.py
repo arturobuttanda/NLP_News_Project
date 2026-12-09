@@ -27,13 +27,34 @@ def pre_clean_text(text):
     if not text or pd.isnull(text):
         return ""
     text = str(text)
+    # Estandarizar apóstrofes y comillas tipográficas anglosajonas
     text = re.sub(r"[’‘´`]", "'", text)
     text = re.sub(r'[“”]', '"', text)
+    # Eliminar emojis y caracteres suplementarios Unicode (plano 1 en adelante)
     text = re.sub(r'[\U00010000-\U0010ffff]', '', text)
+    # Reemplazar saltos de línea, retornos y tabuladores por un espacio simple
     text = re.sub(r'[\r\n\t]+', ' ', text)
+    # Eliminar caracteres de control no imprimibles
     text = re.sub(r'[\x00-\x1f\x7f-\x9f]', '', text)
+    # Eliminar fragmentos de navegacion y suscripcion agregados por algunos feeds.
+    boilerplate_patterns = [
+        r'\s*continue reading\.{0,3}\s*',
+        r'\s*read more(?: on [^.!?]+)?\s*(?:→|\.{0,3})?\s*',
+        r'\s*sign up(?: here)?[^.!?]*(?:[.!?]|$)',
+        r'\s*subscribe to[^.!?]*(?:[.!?]|$)',
+        r'\s*follow us(?: on [^.!?]+)?[.!?]?\s*',
+        r'\s*click here(?: to [^.!?]+)?[.!?]?\s*',
+        r'\s*read the full (?:article|story)[^.!?]*[.!?]?\s*',
+        r'\s*support the guardian[^.!?]*[.!?]?\s*',
+        r'\s*get our newsletter[^.!?]*[.!?]?\s*',
+        r'\s*delivered to your inbox[^.!?]*[.!?]?\s*',
+    ]
+    for pattern in boilerplate_patterns:
+        text = re.sub(pattern, ' ', text, flags=re.IGNORECASE)
+    # Colapsar espacios múltiples
     text = re.sub(r'\s+', ' ', text)
     return text.strip()
+
 
 def normalize_query(query_text):
     """
@@ -63,12 +84,19 @@ class InformationRetrievalEngine:
         self.models_dir = Path(models_dir)
         
         # Cargar datasets procesado y crudo
-        self.df_proc = pd.read_csv(self.data_path, sep='\t', encoding='utf-8')
+        self.df_proc = pd.read_csv(self.data_path, sep='\t', encoding='utf-8', keep_default_na=False)
         if self.raw_data_path.exists():
-            self.df_raw = pd.read_csv(self.raw_data_path, sep='\t', encoding='utf-8')
+            self.df_raw = pd.read_csv(self.raw_data_path, sep='\t', encoding='utf-8', keep_default_na=False)
         else:
             self.df_raw = self.df_proc.copy()
             
+        # Cada fila de las matrices debe conservar el ID de su noticia original
+        if self.df_proc["id"].duplicated().any() or self.df_raw["id"].duplicated().any():
+            raise ValueError("El corpus contiene IDs duplicados")
+        if set(self.df_proc["id"]) != set(self.df_raw["id"]):
+            raise ValueError("El corpus original y el normalizado contienen distintos IDs")
+        self.df_raw = self.df_raw.set_index("id").loc[self.df_proc["id"]].reset_index()
+
         # Diccionario en memoria para vectorizadores y matrices
         self.cache = {}
 
@@ -100,6 +128,8 @@ class InformationRetrievalEngine:
         if bundle_path.exists():
             with open(bundle_path, "rb") as f:
                 bundle = pickle.load(f)
+            if bundle["matrix"].shape[0] != len(self.df_proc):
+                raise ValueError(f"Modelo obsoleto: {bundle_path}; regenere sus matrices")
             self.cache[cache_key] = bundle
             return bundle["vectorizer"], bundle["matrix"]
 
@@ -153,7 +183,7 @@ class InformationRetrievalEngine:
         sim_scores = cosine_similarity(query_vec, doc_matrix).flatten()
         
         # Ordenar de mayor a menor
-        sorted_indices = sim_scores.argsort()[::-1]
+        sorted_indices = (-sim_scores).argsort(kind="stable")
         
         # Extraer los Top K
         results = []
@@ -164,7 +194,7 @@ class InformationRetrievalEngine:
             
             results.append({
                 "rank": rank,
-                "score": round(score, 4),
+                "score": score,
                 "id": row_raw["id"],
                 "source": row_raw["source"],
                 "category": row_raw["category"],

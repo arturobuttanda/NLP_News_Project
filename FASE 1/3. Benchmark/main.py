@@ -29,38 +29,53 @@ def run_search(query, content="title", feature="unigram", representation="tfidf"
     display_search_results(res)
 
 def run_benchmark(content="description", feature="both", representation="tfidf", top_k=10):
-    print("\n" + "=" * 70)
-    print("EVALUACIÓN DE BENCHMARK Y REPORTE DE MÉTRICAS (15 CONSULTAS)")
-    print("=" * 70)
+    if top_k != 10:
+        raise ValueError("El benchmark oficial requiere Top-10")
+    contents = ["title", "description"] if content == "all" else [content]
     features = ["unigram", "bigram", "both"] if feature == "both" else [feature]
     representations = ["frequency", "binary", "tfidf"] if representation == "all" else [representation]
     comparison_rows = []
-    for selected_feature in features:
-        for selected_representation in representations:
-            results_dir = BASE_DIR / "resultados" / selected_feature / selected_representation
-            print(
-                f"\n>>> Ejecutando configuración: "
-                f"{selected_feature.upper()} + {selected_representation.upper()}"
-            )
-            eval_df = evaluate_retrieval(
-                content=content,
-                feature=selected_feature,
-                representation=selected_representation,
-                top_k=top_k,
-                results_dir=results_dir,
-            )
-            means = eval_df[["P@10", "R@10", "F1@10", "RR", "nDCG@10"]].mean()
-            comparison_rows.append({
-                "content": content,
-                "feature": selected_feature,
-                "representation": selected_representation,
-                **means.to_dict(),
-            })
-    comparison_path = BASE_DIR / "resultados" / "comparison.tsv"
-    pd.DataFrame(comparison_rows).sort_values(
-        ["nDCG@10", "P@10"], ascending=False
-    ).to_csv(comparison_path, sep="\t", index=False, float_format="%.6f")
-    print(f"\nTabla comparativa guardada en: {comparison_path}")
+    for selected_content in contents:
+        for selected_feature in features:
+            for selected_representation in representations:
+                # Se conserva la ruta histórica de description; title tiene su propia carpeta
+                results_dir = BASE_DIR / "resultados"
+                if selected_content == "title":
+                    results_dir = results_dir / "title"
+                results_dir = results_dir / selected_feature / selected_representation
+                print(f"\n>>> {selected_content} | {selected_feature} | {selected_representation}")
+                eval_df = evaluate_retrieval(
+                    content=selected_content,
+                    feature=selected_feature,
+                    representation=selected_representation,
+                    top_k=top_k,
+                    results_dir=results_dir,
+                )
+                means = eval_df[["P@10", "R@10", "F1@10", "RR", "nDCG@10"]].mean()
+                comparison_rows.append({
+                    "content": selected_content,
+                    "feature": selected_feature,
+                    "representation": selected_representation,
+                    **means.to_dict(),
+                })
+    results = BASE_DIR / "resultados"
+    comparison = pd.DataFrame(comparison_rows).sort_values(
+        ["nDCG@10", "P@10", "content", "feature", "representation"],
+        ascending=[False, False, True, True, True],
+    )
+    comparison_path = results / "comparison.tsv"
+    comparison.to_csv(comparison_path, sep="\t", index=False, float_format="%.10f")
+    # Las salidas de raíz son una copia de la configuración mejor evaluada en esta corrida
+    best = comparison.iloc[0]
+    best_dir = results / "title" if best["content"] == "title" else results
+    best_dir = best_dir / best["feature"] / best["representation"]
+    from shutil import copyfile
+    for name in ["rankings.tsv", "evaluation_results.tsv"]:
+        copyfile(best_dir / name, results / name)
+    print(f"\nComparación guardada en: {comparison_path}")
+    print(f"Mejor configuración por nDCG@10: {best['content']} / {best['feature']} / {best['representation']}")
+    return comparison
+
 
 def run_interactive():
     print("\n" + "=" * 70)
@@ -135,7 +150,7 @@ Ejemplos de uso:
     
     # Subcomando: benchmark
     bench_parser = subparsers.add_parser("benchmark", help="Ejecuta el benchmark de 15 consultas y calcula métricas")
-    bench_parser.add_argument("--content", type=str, default="description", choices=["title", "description"], help="Contenido comparativo (default: description)")
+    bench_parser.add_argument("--content", type=str, default="description", choices=["title", "description", "all"], help="Contenido comparativo (default: description)")
     bench_parser.add_argument("--feature", type=str, default="both", choices=["unigram", "bigram", "both"], help="Feature; both ejecuta unigramas y bigramas por separado")
     bench_parser.add_argument(
         "--representation",

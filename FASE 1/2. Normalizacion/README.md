@@ -13,7 +13,7 @@ información.
 
 ## Ejecución
 
-El pipeline puede ejecutarse desde la raíz del proyecto con el siguiente
+El pipeline puede ejecutarse desde la carpeta FASE 1 con el siguiente
 comando:
 
 ```powershell
@@ -54,11 +54,12 @@ Esta es la salida activa que utiliza el benchmark. El archivo mantiene una
 fila por documento y permite relacionar cada texto normalizado con su `id`
 original.
 
-`resultados\processed\news_normalized_corpus_en.tsv` es un archivo alternativo
-con la misma estructura y contenido normalizado en inglés. Se conserva por
-compatibilidad con ejecuciones anteriores, aunque el script actual no lo
-genera ni lo actualiza y el Benchmark no lo utiliza. La salida vigente para
-reproducir la evaluación es `news_normalized_corpus.tsv`.
+El corpus de entrada y la salida vigente contienen 6,637 noticias, diez
+categorías y 47 fuentes. La entrada es una copia íntegra de
+`../1. Scrapper/news_raw_corpus.tsv`. No se utiliza la antigua exportación
+de 2,157 noticias ni se conserva la salida alternativa `_en.tsv`.
+Las 71 descripciones originales vacías permanecen vacías; no se reemplazan
+por titulares ni se eliminan sus noticias.
 
 El pipeline elimina fragmentos de navegacion y suscripcion propios de algunos
 feeds, como `Continue reading`, `Read more`, `Sign up`, `Subscribe` y

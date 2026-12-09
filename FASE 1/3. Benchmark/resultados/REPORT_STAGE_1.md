@@ -1,137 +1,179 @@
-# PROJECT STAGE 1: NEWS RETRIEVAL REPORT
+# Recuperación de noticias - Fase I
 
-> **Nota de vigencia:** este documento es un informe histórico conservado como
-> evidencia. Las métricas y rankings vigentes se encuentran en
-> `rankings.tsv`, `evaluation_results.tsv` y `comparison.tsv`, regenerados por
-> el código actual. No uses las cifras de este informe para comparar una nueva
-> ejecución.
+Hernandez Espinoza Ricardo; Espinoza Diaz Diana Karen; Robles Lozano Byron; Saenz Buttanda Hector Arturo; Zurita Salinas Diamanda Abigail
 
-## Natural Language Processing — Final Evidence & Evaluation Report
+Informe generado desde las salidas activas: 2026-12-08T18:46:35-06:00
 
-**Integrantes del Equipo:**
-* [Nombre de Integrante 1]
-* [Nombre de Integrante 2]
-* [Nombre de Integrante 3]
+## Corpus y procesamiento
 
----
+6,637 noticias, 47 fuentes y 10 categorías. Se reutilizó el corpus existente de 6,637 noticias, sin ejecutar otra recolección. Los IDs y metadatos se conservan; 71 descripciones originales están vacías y permanecen como tales.
 
-## 1. Resumen Ejecutivo del Proyecto
+| category | documents |
+| --- | --- |
+| ciencia | 1058 |
+| deportes | 744 |
+| cultura_espectaculos | 737 |
+| politica | 708 |
+| economia | 653 |
+| tecnologia_ia | 600 |
+| mundo_conflictos | 590 |
+| sociedad | 539 |
+| medio_ambiente | 516 |
+| salud | 492 |
 
-Este reporte documenta la implementación completa y evaluación cuantitativa del sistema de recuperación de noticias (*Information Retrieval System*) basado en el **Modelo de Espacio Vectorial (Vector Space Model - VSM)** y **Similitud de Cosenos**, cubriendo las especificaciones de las Secciones 4 a 13 del documento oficial.
+El pipeline normaliza título y descripción con spaCy en_core_web_sm: limpieza de caracteres y fragmentos de navegación, filtrado de palabras funcionales por POS y lematización en minúsculas. La consulta usa las mismas reglas. Se vectorizan title y description por separado, con unigramas, bigramas o ambos y representaciones de frecuencia, binaria y TF-IDF. La recuperación ordena por coseno; los empates conservan el orden del corpus.
 
-### Pipeline del Sistema:
-1. **Adquisición del Corpus**: 2,157 artículos periodísticos internacionales en inglés provenientes de 45 medios independientes (*The Guardian, BBC News, The Hindu, CNBC, ScienceDaily, Nature, ESPN, NPR, Wired, etc.*), cubriendo 10 categorías temáticas sin valores nulos.
-2. **Normalización de Texto**: Pipeline lingüístico mediante spaCy (`en_core_web_sm`) aplicando tokenización, lematización en minúsculas, filtrado riguroso de stopwords funcionales (`DET`, `ADP`, `CCONJ`, `SCONJ`, `PRON`, `PART`, `AUX`, `PUNCT`, `SPACE`) y sanitización de caracteres de control y emojis.
-3. **Representaciones Vectoriales**: Generación de matrices dispersas (`scipy.sparse.csr_matrix`) para `Title` y `Description` en 3 representaciones (*Frequency*, *Binary*, *TF-IDF*) con unigramas y bigramas (`ngram_range=(1, 2)`).
-4. **Motor de Recuperación**: Transformación en tiempo real de consultas en texto libre bajo el mismo pipeline de normalización, proyección vectorial y cálculo de similitud de cosenos para rankear los Top-10 documentos más relevantes.
-5. **Benchmark Cuantitativo**: Creación de un conjunto de 15 consultas (5 Easy, 5 Medium, 5 Hard) con juicios de relevancia anotados (*qrels* con 180 anotaciones en escala 1 y 2) y evaluación formal de 5 métricas: **P@10, R@10, F1@10, MRR y nDCG@10**.
+## Benchmark y limitaciones
 
----
+Se conservaron 15 consultas (cinco por nivel) y 180 juicios sobre 60 documentos. Hay cinco temas con tres formulaciones; las consultas por tema comparten juicios y no son independientes. Los documentos no juzgados reciben relevancia cero por convención del evaluador: ampliar el corpus no amplía automáticamente los juicios. La tabla de candidatos no modifica qrels.
 
-## 2. Modelos de Espacio Vectorial Generados
+## Comparación de configuraciones
 
-| Campo | Representación | Dimensión de Matriz ($N \times D$) | Unigramas | Bigramas | Features Totales | Dispersión (Sparsity) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`title`** | **Frequency** (Count) | $2,157 \times 21,247$ | 6,271 | 14,976 | **21,247** | 99.92% |
-| **`title`** | **Binary** (One-Hot) | $2,157 \times 21,247$ | 6,271 | 14,976 | **21,247** | 99.92% |
-| **`title`** | **TF-IDF** | $2,157 \times 21,247$ | 6,271 | 14,976 | **21,247** | 99.92% |
-| **`description`** | **Frequency** (Count) | $2,157 \times 66,052$ | 12,670 | 53,382 | **66,052** | 99.92% |
-| **`description`** | **Binary** (One-Hot) | $2,157 \times 66,052$ | 12,670 | 53,382 | **66,052** | 99.92% |
-| **`description`** | **TF-IDF** | $2,157 \times 66,052$ | 12,670 | 53,382 | **66,052** | 99.92% |
+Se ejecutaron 18 configuraciones: dos campos por tres tipos de n-gramas por tres representaciones. Cada una evalúa quince consultas con diez resultados. La selección descriptiva usa nDCG@10, después P@10 y un desempate por nombre; no existe aquí un conjunto independiente para validar esa elección.
 
----
+| content | feature | representation | P@10 | R@10 | F1@10 | RR | nDCG@10 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| description | unigram | tfidf | 0.0933 | 0.0778 | 0.0848 | 0.3078 | 0.1080 |
+| description | both | tfidf | 0.0867 | 0.0722 | 0.0788 | 0.2725 | 0.0993 |
+| description | both | frequency | 0.0667 | 0.0556 | 0.0606 | 0.3284 | 0.0951 |
+| description | unigram | frequency | 0.0800 | 0.0667 | 0.0727 | 0.2522 | 0.0877 |
+| description | unigram | binary | 0.0733 | 0.0611 | 0.0667 | 0.1965 | 0.0691 |
+| description | both | binary | 0.0600 | 0.0500 | 0.0545 | 0.1903 | 0.0603 |
+| title | unigram | binary | 0.0533 | 0.0444 | 0.0485 | 0.1519 | 0.0548 |
+| title | unigram | tfidf | 0.0533 | 0.0444 | 0.0485 | 0.1389 | 0.0509 |
+| title | unigram | frequency | 0.0467 | 0.0389 | 0.0424 | 0.1422 | 0.0495 |
+| description | bigram | frequency | 0.0400 | 0.0333 | 0.0364 | 0.1467 | 0.0492 |
+| title | both | tfidf | 0.0467 | 0.0389 | 0.0424 | 0.1679 | 0.0488 |
+| description | bigram | tfidf | 0.0400 | 0.0333 | 0.0364 | 0.1467 | 0.0486 |
+| title | both | frequency | 0.0400 | 0.0333 | 0.0364 | 0.1733 | 0.0462 |
+| title | both | binary | 0.0400 | 0.0333 | 0.0364 | 0.1750 | 0.0461 |
+| description | bigram | binary | 0.0333 | 0.0278 | 0.0303 | 0.1133 | 0.0391 |
+| title | bigram | binary | 0.0333 | 0.0278 | 0.0303 | 0.1417 | 0.0368 |
+| title | bigram | frequency | 0.0333 | 0.0278 | 0.0303 | 0.1417 | 0.0368 |
+| title | bigram | tfidf | 0.0333 | 0.0278 | 0.0303 | 0.1417 | 0.0368 |
 
-## 3. Resultados Cuantitativos del Benchmark (15 Consultas)
+Mejor configuración de esta corrida: description / unigram / tfidf
 
-Evaluación generada con el modelo **TF-IDF sobre `Description`** (Unigramas + Bigramas), evaluando las predicciones almacenadas en `3. Benchmark/resultados/rankings.tsv` frente a `3. Benchmark/data/qrels.tsv`:
+P@10 = relevantes recuperados / 10; R@10 = recuperados / relevantes juzgados; F1@10 es su media armónica. RR = inverso de la posición del primer relevante en Top-10 y su media es MRR. nDCG@10 usa ganancias 2^relevancia - 1 y descuento log2(rank+1), normalizadas por el orden ideal. relevance > 0 cuenta como relevante.
 
-| Query ID | Nivel | Texto de la Consulta | P@10 | R@10 | F1@10 | RR (MRR) | nDCG@10 |
-| :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Q01** | 1 (Easy) | new government regulations for artificial intelligence | 0.1000 | 0.0833 | 0.0909 | 0.1111 | 0.0810 |
-| **Q02** | 1 (Easy) | extreme weather events caused by climate change | **0.2000** | **0.1667** | **0.1818** | **1.0000** | **0.3037** |
-| **Q03** | 1 (Easy) | presidential election campaign and voter polling results | 0.1000 | 0.0833 | 0.0909 | 0.1429 | 0.0958 |
-| **Q04** | 1 (Easy) | space exploration missions and astronomical discoveries | 0.1000 | 0.0833 | 0.0909 | 0.2500 | 0.0386 |
-| **Q05** | 1 (Easy) | football match scores and championship tournament results | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
-| **Q06** | 2 (Med) | surging cost of food and grocery inflation | 0.1000 | 0.0833 | 0.0909 | 0.2500 | 0.1158 |
-| **Q07** | 2 (Med) | digital cybersecurity attacks and data network breaches | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
-| **Q08** | 2 (Med) | renewable clean energy transition and solar power projects | **0.2000** | **0.1667** | **0.1818** | **0.3333** | **0.0795** |
-| **Q09** | 2 (Med) | clinical trials for novel cancer treatment therapies | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
-| **Q10** | 2 (Med) | electric vehicle market adoption and battery manufacturing | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
-| **Q11** | 3 (Hard) | companies replacing workers with artificial intelligence | 0.1000 | 0.0833 | 0.0909 | 0.1429 | 0.0299 |
-| **Q12** | 3 (Hard) | geopolitical conflicts disrupting global energy supplies | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
-| **Q13** | 3 (Hard) | coastal erosion and rising sea levels threatening settlements | **0.1000** | **0.0833** | **0.0909** | **1.0000** | **0.2873** |
-| **Q14** | 3 (Hard) | epidemiological containment and viral outbreak surveillance | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
-| **Q15** | 3 (Hard) | monopolistic antitrust actions against big tech corporations | 0.1000 | 0.0833 | 0.0909 | 0.1250 | 0.0849 |
-| **PROMEDIO**| — | **Métricas Globales del Benchmark (15 Consultas)** | **0.0733** | **0.0611** | **0.0667** | **0.2237** | **0.0744** |
+## Métricas del mejor resultado
 
-### Resumen de Métricas Agregadas:
-* **Mean Precision@10 (P@10)**: `0.0733`
-* **Mean Recall@10 (R@10)**: `0.0611`
-* **Mean F1@10**: `0.0667`
-* **Mean Reciprocal Rank (MRR)**: `0.2237`
-* **Mean nDCG@10**: `0.0744`
+| query_id | P@10 | R@10 | F1@10 | RR | nDCG@10 |
+| --- | --- | --- | --- | --- | --- |
+| Q01 | 0.2000 | 0.1667 | 0.1818 | 0.5000 | 0.1788 |
+| Q02 | 0.1000 | 0.0833 | 0.0909 | 0.5000 | 0.1389 |
+| Q03 | 0.1000 | 0.0833 | 0.0909 | 1.0000 | 0.2201 |
+| Q04 | 0.1000 | 0.0833 | 0.0909 | 0.5000 | 0.1389 |
+| Q05 | 0.1000 | 0.0833 | 0.0909 | 0.2000 | 0.0932 |
+| Q06 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
+| Q07 | 0.2000 | 0.1667 | 0.1818 | 0.5000 | 0.2122 |
+| Q08 | 0.4000 | 0.3333 | 0.3636 | 1.0000 | 0.4577 |
+| Q09 | 0.1000 | 0.0833 | 0.0909 | 0.2500 | 0.0948 |
+| Q10 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
+| Q11 | 0.1000 | 0.0833 | 0.0909 | 0.1667 | 0.0858 |
+| Q12 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
+| Q13 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
+| Q14 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
+| Q15 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
 
-### Desglose por Nivel de Complejidad:
-* **Nivel 1 (Easy - Fuerte solapamiento léxico)**: P@10 = `0.1000`, MRR = `0.3008`, nDCG@10 = `0.1038`.
-* **Nivel 2 (Medium - Variación léxica / sinonimia)**: P@10 = `0.0600`, MRR = `0.1167`, nDCG@10 = `0.0391`.
-* **Nivel 3 (Hard - Relación semántica profunda sin solapamiento)**: P@10 = `0.0600`, MRR = `0.2536`, nDCG@10 = `0.0804`.
+| query_id | P@10 | R@10 | F1@10 | RR | nDCG@10 |
+| --- | --- | --- | --- | --- | --- |
+| MEAN | 0.0933 | 0.0778 | 0.0848 | 0.3078 | 0.1080 |
 
----
+### Promedios por dificultad
 
-## 4. Análisis de Errores (Sección 12 del PDF)
+| difficulty_level | P@10 | R@10 | F1@10 | RR | nDCG@10 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0.1200 | 0.1000 | 0.1091 | 0.5400 | 0.1540 |
+| 2 | 0.1400 | 0.1167 | 0.1273 | 0.3500 | 0.1529 |
+| 3 | 0.0200 | 0.0167 | 0.0182 | 0.0333 | 0.0172 |
 
-Tal como exige la Sección 12, se analizan a profundidad **5 consultas con alto rendimiento** y **5 consultas con bajo rendimiento**, explicando las causas lingüísticas y las limitaciones intrínsecas del modelo VSM léxico frente a futuros modelos neuronales basados en embeddings.
+Los promedios pertenecen al ranking con mayor nDCG de esta corrida; no se copiaron de la evaluación sobre 2,157 noticias. Los TSV conservan mayor precisión que las tablas del PDF.
 
-### A. Consultas con Alto Rendimiento (Top 5)
+## Cinco consultas con mejor desempeño relativo
 
-1. **Q02: *"extreme weather events caused by climate change"*** (MRR: `1.0000`, nDCG@10: `0.3037`):
-   * **Causa del éxito**: Coincidencia exacta de bi-gramas y unigramas altamente discriminativos (*climate change*, *extreme weather*). En el corpus, los medios ambientales (*Climate Home News, Mongabay*) repiten textualmente estos términos, por lo que el ponderador TF-IDF asignó pesos elevados que posicionaron un documento altamente relevante en el **Rango #1 de inmediato**.
-2. **Q13: *"coastal erosion and rising sea levels threatening settlements"*** (MRR: `1.0000`, nDCG@10: `0.2873`):
-   * **Causa del éxito**: El término *erosion* y el bigrama *sea level* tienen un Document Frequency muy bajo en el corpus general, pero una concentración masiva en los artículos sobre atolones del Pacífico y manglares (*Tuvalu, Thailand coasts*). Esto generó una puntuación de coseno precisa que ubicó el documento idóneo en el primer lugar.
-3. **Q08: *"renewable clean energy transition and solar power projects"*** (MRR: `0.3333`, P@10: `0.2000`):
-   * **Causa del éxito**: Fuerte solapamiento léxico compuesto por múltiples palabras clave (*clean energy*, *solar*, *transition*). A pesar de que *energy* es común, la presencia conjunta de *solar power* elevó la precisión del Top-10.
-4. **Q06: *"surging cost of food and grocery inflation"*** (MRR: `0.2500`, nDCG@10: `0.1158`):
-   * **Causa del éxito**: La combinación de *inflation* con *food* y *cost* filtró notas económicas generales para seleccionar específicamente noticias sobre poder adquisitivo y supermercados en India y el Reino Unido.
-5. **Q04: *"space exploration missions and astronomical discoveries"*** (MRR: `0.2500`, P@10: `0.1000`):
-   * **Causa del éxito**: Términos con vocabulario técnico unívoco (*astronomical*, *exploration*, *space*). Al no presentar polisemia, los artículos de *Space.com* y *Nature Astronomy* emergieron rápidamente en los rangos superiores.
+### Q08 | nivel 2 | rising consumer prices and central bank responses
 
----
+P@10=0.4000; R@10=0.3333; nDCG@10=0.4577. Consulta normalizada: rise consumer price central bank response.
 
-### B. Consultas con Bajo Rendimiento (Bottom 5) y Causas Observadas
+Primer resultado: N0340, The latest inflation data is expected to show price increases are accelerating. Relevancia juzgada: 2; aciertos juzgados: 4 de 10. Términos compartidos con el primer resultado: consumer, price, rise.
 
-1. **Q05: *"football match scores and championship tournament results"*** (P@10: `0.0000`, MRR: `0.0000`):
-   * **Causa**: **Ausencia de solapamiento léxico por nombres propios de entidades**. Las noticias deportivas no dicen *"football match score"*, sino que usan nombres específicos de clubes y jugadores (*Arsenal vs Chelsea, Premier League, Lewandowski goal*). El modelo VSM es incapaz de saber que *"Arsenal"* es un equipo de *"football"* sin un embedding o base de conocimiento.
-2. **Q07: *"digital cybersecurity attacks and data network breaches"*** (P@10: `0.0000`, MRR: `0.0000`):
-   * **Causa**: **Sinonimia y jerga técnica no alineada**. Los artículos del corpus utilizan verbos y sustantivos coloquiales como *hacked, crypto wallet compromised, phishing, malware leak*, mientras que la consulta utilizó la terminología formal *cybersecurity attacks* y *data network breaches*. En VSM, si el término exacto no coincide, el producto punto es 0.
-3. **Q09: *"clinical trials for novel cancer treatment therapies"*** (P@10: `0.0000`, MRR: `0.0000`):
-   * **Causa**: **Fragmentación de vocabulario especializado**. Los artículos médicos del corpus discuten terapias específicas por su nombre biológico (*immunotherapy, oncology, chemotherapy, brown fat phenotyping, GLP-1 drug trials*). Sin expansión de consultas o representaciones densas, el término general *cancer treatment* no hace match con descripciones especializadas.
-4. **Q10: *"electric vehicle market adoption and battery manufacturing"*** (P@10: `0.0000`, MRR: `0.0000`):
-   * **Causa**: **Uso de siglas y términos de marca**. Los artículos describen *EVs, Waymo robotaxis, Tesla sales, lithium supply chains*. Al no haberse expandido la sigla *EV* a *electric vehicle* durante la normalización, el vector disperso no encontró intersección ortográfica.
-5. **Q12: *"geopolitical conflicts disrupting global energy supplies"*** (P@10: `0.0000`, MRR: `0.0000`):
-   * **Causa**: **Ambigüedad y distancia semántica profunda (Hard Query)**. La consulta describe una relación causal abstracta. Las noticias concretas hablan de *diesel prices, US-Russia deal, Palestine Action, Middle East oil tankers*. VSM carece de comprensión semántica composicional para inferir que una disputa en el estrecho de Ormuz representa un *geopolitical conflict*.
+Relevante fuera del Top-10: N0239, US inflation rises more than expected - here's what is happening with prices. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
 
-### Conclusión para la Etapa 2 (Dense Embeddings):
-Este análisis demuestra experimentalmente el límite teórico del Modelo de Espacio Vectorial tradicional: **el problema del desajuste de vocabulario (vocabulary mismatch)**. Estos 5 casos de fallo representan la motivación perfecta para la **Etapa 2**, donde el uso de embeddings densos (ej. *Sentence-Transformers / BERT*) permitirá capturar similitudes semánticas latentes sin depender de la coincidencia ortográfica exacta.
+### Q03 | nivel 1 | inflation and interest rates
 
----
+P@10=0.1000; R@10=0.0833; nDCG@10=0.2201. Consulta normalizada: inflation interest rate.
 
-## 5. Instrucciones de Verificación y Comandos
+Primer resultado: N0344, India’s retail inflation jumps to 5.54% in September, above estimates. Relevancia juzgada: 2; aciertos juzgados: 1 de 10. Términos compartidos con el primer resultado: inflation, interest, rate.
 
-Todos los resultados reportados son 100% reproducibles mediante los siguientes comandos:
+Relevante fuera del Top-10: N0239, US inflation rises more than expected - here's what is happening with prices. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
 
-```bash
-# 1. Normalización del corpus
-python main.py normalize
+### Q07 | nivel 2 | astronaut voyages and observations of distant worlds
 
-# 2. Generación de modelos vectoriales (.pkl)
-python main.py vectorize
+P@10=0.2000; R@10=0.1667; nDCG@10=0.2122. Consulta normalizada: astronaut voyage observation distant world.
 
-# 3. Consulta individual en texto libre (Top-10)
-python main.py search --query "artificial intelligence regulation" --content title --feature unigram --representation tfidf
+Primer resultado: N3063, Have astronomers spotted Planet Nine?. Relevancia juzgada: 0; aciertos juzgados: 2 de 10. Términos compartidos con el primer resultado: distant, observation.
 
-# 4. Evaluación oficial del benchmark de 15 consultas
-python main.py benchmark
+Relevante fuera del Top-10: N0741, NASA’s Roman Space Telescope exceeds expectations by nearly 30%. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
 
-# 5. Interfaz interactiva completa
-python main.py interactive
-```
+### Q01 | nivel 1 | cancer research and treatment
+
+P@10=0.2000; R@10=0.1667; nDCG@10=0.1788. Consulta normalizada: cancer research treatment.
+
+Primer resultado: N3259, 'Cancer treatment plummeted me into menopause'. Relevancia juzgada: 0; aciertos juzgados: 2 de 10. Términos compartidos con el primer resultado: cancer, treatment.
+
+Relevante fuera del Top-10: N0307, Merck CEO tells CNBC he expects breakthrough cancer vaccine will become faster to make. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
+
+### Q02 | nivel 1 | NASA space missions and telescopes
+
+P@10=0.1000; R@10=0.0833; nDCG@10=0.1389. Consulta normalizada: nasa space mission telescope.
+
+Primer resultado: N3147, Swift has fallen: NASA's 22-year-old space telescope burns up over Sumatra. Relevancia juzgada: 0; aciertos juzgados: 1 de 10. Términos compartidos con el primer resultado: nasa, space, telescope.
+
+Relevante fuera del Top-10: N0511, Artemis III Scientist Shares What to Expect From NASA’s Next Lunar Mission. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
+
+## Cinco consultas con peor desempeño relativo
+
+### Q10 | nivel 2 | warming world threatens ecosystems and livelihoods
+
+P@10=0.0000; R@10=0.0000; nDCG@10=0.0000. Consulta normalizada: warm world threaten ecosystem livelihood.
+
+Primer resultado: N3515, State of the climate: 2026 likely to tie with 2024 as the warmest year on record. Relevancia juzgada: 0; aciertos juzgados: 0 de 10. Términos compartidos con el primer resultado: warm.
+
+Relevante fuera del Top-10: N0067, US voters want more action on global heating. Why are Democrats and Republicans staying silent?. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
+
+### Q12 | nivel 3 | humanity exploring beyond our home planet
+
+P@10=0.0000; R@10=0.0000; nDCG@10=0.0000. Consulta normalizada: humanity explore home planet.
+
+Primer resultado: N3188, Scientists simulate an Earth without life to help hunt for aliens and inhabited worlds. Relevancia juzgada: 0; aciertos juzgados: 0 de 10. Términos compartidos con el primer resultado: planet.
+
+Relevante fuera del Top-10: N0511, Artemis III Scientist Shares What to Expect From NASA’s Next Lunar Mission. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
+
+### Q13 | nivel 3 | why household purchasing power keeps shrinking
+
+P@10=0.0000; R@10=0.0000; nDCG@10=0.0000. Consulta normalizada: household purchasing power keep shrink.
+
+Primer resultado: N0387, Surprise GDP growth as UK economy stronger than first thought. Relevancia juzgada: 0; aciertos juzgados: 0 de 10. Términos compartidos con el primer resultado: shrink.
+
+Relevante fuera del Top-10: N0239, US inflation rises more than expected - here's what is happening with prices. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
+
+### Q14 | nivel 3 | foreign backing for a country resisting its invading neighbor
+
+P@10=0.0000; R@10=0.0000; nDCG@10=0.0000. Consulta normalizada: foreign backing country resist invade neighbor.
+
+Primer resultado: N4766, Commerce Department moves to curb remote access to AI chips. Relevancia juzgada: 0; aciertos juzgados: 0 de 10. Términos compartidos con el primer resultado: country, foreign.
+
+Relevante fuera del Top-10: N0038, Why Zelensky's meeting with Burnham matters. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
+
+### Q15 | nivel 3 | a hotter planet endangering living things and human prosperity
+
+P@10=0.0000; R@10=0.0000; nDCG@10=0.0000. Consulta normalizada: hotter planet endangering live thing human prosperity.
+
+Primer resultado: N2558, UK inflation jumps to 3.5% — cementing rate hike expectations. Relevancia juzgada: 0; aciertos juzgados: 0 de 10. Términos compartidos con el primer resultado: hotter.
+
+Relevante fuera del Top-10: N0067, US voters want more action on global heating. Why are Democrats and Republicans staying silent?. La coincidencia léxica ponderada y la longitud compiten con otros artículos; esta evidencia no demuestra por sí sola la causa del error.
+
+## Archivos generados
+
+comparison.tsv compara las 18 configuraciones; rankings.tsv y evaluation_results.tsv de raíz corresponden a la mejor. Cada configuración conserva rankings, métricas por consulta, resumen global, resumen por dificultad, consultas normalizadas y resultados con texto y URL. models contiene los vectorizadores y matrices regenerados. category_distribution.tsv y source_distribution.tsv describen el corpus. Este informe está disponible en PDF y REPORT_STAGE_1.md. Los programas, consultas y juicios originales se conservan; las salidas de corridas anteriores se eliminaron.
