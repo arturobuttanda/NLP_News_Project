@@ -7,7 +7,29 @@ from utilidades import (leer_tsv, guardar_tsv, leer_json, guardar_json, cargar_d
                         evaluar_recuperacion, entorno)
 
 METRICS = ["P_at_10", "R_at_10", "F1_at_10", "RR", "nDCG_at_10"]
-CHECKPOINT = "sentence-transformers/all-MiniLM-L6-v2"
+CHECKPOINT = "sentence-transformers/all-mpnet-base-v2"
+MAX_LENGTH = 384
+CHUNK_OVERLAP = 64
+
+
+def dividir_en_chunks(text, tokenizer, max_length=MAX_LENGTH, overlap=CHUNK_OVERLAP):
+    """Divide textos largos en ventanas solapadas de tokens; textos cortos se conservan intactos"""
+    content_window = max_length - 2  # reserva 2 tokens especiales (<s>, </s>)
+    token_ids = tokenizer(text, add_special_tokens=False, truncation=False, padding=False)["input_ids"]
+    if len(token_ids) <= content_window:
+        return [text], len(token_ids) + 2
+    stride = max(1, content_window - overlap)
+    chunks = []
+    for start in range(0, len(token_ids), stride):
+        piece = token_ids[start:start + content_window]
+        if not piece:
+            break
+        decoded = tokenizer.decode(piece, skip_special_tokens=True).strip()
+        if decoded:
+            chunks.append(decoded)
+        if start + content_window >= len(token_ids):
+            break
+    return (chunks or [text]), len(token_ids) + 2
 
 
 def ordenar_top10(scores, document_ids):
@@ -104,21 +126,44 @@ def generar_y_evaluar(root, batch_size=32):
     # Se resuelve y registra la revisión exacta una vez para documentos y consultas
     revision = model_info(CHECKPOINT).sha
     encoder = SentenceTransformer(CHECKPOINT, revision=revision, device="cuda")
-    encoder.max_seq_length = 256
+    encoder.max_seq_length = MAX_LENGTH
     texts = raw[field].astype(str).tolist()
     eligible = raw[field].str.strip().ne("").to_numpy()
-    lengths = [len(ids) for ids in encoder.tokenizer(texts, truncation=False, padding=False)["input_ids"]]
-    vectors = np.zeros((len(raw), encoder.get_sentence_embedding_dimension()), dtype=np.float32)
-    vectors[eligible] = encoder.encode(raw.loc[eligible, field].tolist(), batch_size=batch_size,
-                                       normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=True)
+    lengths = np.zeros(len(raw), dtype=int)
+    chunk_counts = np.zeros(len(raw), dtype=int)
+    flat_chunks = []
+    chunk_doc_indices = []
+    for idx, (text, is_eligible) in enumerate(zip(texts, eligible)):
+        if not is_eligible:
+            continue
+        chunks, n_tokens = dividir_en_chunks(text, encoder.tokenizer, MAX_LENGTH, CHUNK_OVERLAP)
+        lengths[idx] = n_tokens
+        chunk_counts[idx] = len(chunks)
+        flat_chunks.extend(chunks)
+        chunk_doc_indices.extend([idx] * len(chunks))
+    dim = encoder.get_sentence_embedding_dimension()
+    doc_start = time.perf_counter()
+    chunk_vectors = encoder.encode(flat_chunks, batch_size=batch_size,
+                                   normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=True)
+    doc_seconds = time.perf_counter() - doc_start
+    vectors = np.zeros((len(raw), dim), dtype=np.float32)
+    np.add.at(vectors, chunk_doc_indices, chunk_vectors)
+    norms = np.linalg.norm(vectors[eligible], axis=1, keepdims=True)
+    if (norms <= 0).any():
+        raise ValueError("Norma cero inesperada al agregar chunks")
+    vectors[eligible] = vectors[eligible] / norms
+    q_start = time.perf_counter()
     qvectors = encoder.encode(queries["query"].tolist(), batch_size=batch_size,
                               normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=True)
+    q_seconds = time.perf_counter() - q_start
     if not np.isfinite(vectors).all() or not np.allclose(np.linalg.norm(vectors[eligible], axis=1), 1, atol=1e-4):
         raise ValueError("Embeddings inválidos")
     np.save(out / "document_embeddings.npy", vectors)
     np.save(out / "query_embeddings.npy", qvectors)
     guardar_tsv(pd.DataFrame({"row_index": np.arange(len(raw)), "document_id": raw.id,
-                              "field": field, "eligible": eligible, "tokens_before_truncation": lengths}), out / "embedding_document_ids.tsv")
+                              "field": field, "eligible": eligible,
+                              "tokens_before_chunking": lengths, "chunks_used": chunk_counts}),
+                out / "embedding_document_ids.tsv")
     # Coseno = producto punto porque los vectores no vacíos están normalizados
     scores = qvectors @ vectors.T
     scores[:, ~eligible] = -np.inf
@@ -131,10 +176,17 @@ def generar_y_evaluar(root, batch_size=32):
     encoder.save(str(root / "modelos/encoder_embeddings"))
     guardar_json({"checkpoint": CHECKPOINT, "revision": revision, "field": field,
                   "dimensions": int(vectors.shape[1]), "documents": len(raw), "batch_size": batch_size,
-                  "max_length": 256, "long_text_policy": "truncate", "normalization": "readable original text; L2 vectors",
+                  "max_length": MAX_LENGTH, "chunk_overlap": CHUNK_OVERLAP,
+                  "long_text_policy": "sliding_window_mean_l2",
+                  "normalization": "readable original text; L2 vectors",
                   "empty_field_policy": "zero vector stored; excluded from rankings; never replaced with title",
-                  "empty_documents": int((~eligible).sum()), "truncated_documents": int((np.array(lengths) > 256).sum()),
-                  "query_truncated": int(sum(len(x) > 256 for x in encoder.tokenizer(queries["query"].tolist(), truncation=False)["input_ids"])),
-                  "device": torch.cuda.get_device_name(0), "seed": 0, "seconds": time.perf_counter() - start,
+                  "empty_documents": int((~eligible).sum()),
+                  "chunked_documents": int((chunk_counts > 1).sum()),
+                  "total_chunks_encoded": int(len(flat_chunks)),
+                  "truncated_documents": 0,
+                  "query_truncated": int(sum(len(x) > MAX_LENGTH for x in encoder.tokenizer(queries["query"].tolist(), truncation=False)["input_ids"])),
+                  "device": torch.cuda.get_device_name(0), "seed": 0,
+                  "document_encoding_seconds": doc_seconds, "query_encoding_seconds": q_seconds,
+                  "seconds": time.perf_counter() - start,
                   **entorno()}, out / "embedding_settings.json")
     return comparison, averages
