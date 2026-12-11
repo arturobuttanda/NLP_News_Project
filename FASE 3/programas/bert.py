@@ -8,17 +8,19 @@ import pandas as pd
 from utilidades import (leer_tsv, guardar_tsv, leer_json, guardar_json, cargar_datos,
                         metricas_clasificacion, entorno)
 
+# === [DIAPO 24 y 25] Definición del checkpoint, FT01 vs. FT02 e hiperparámetros fijos ===
 CHECKPOINT = "google-bert/bert-base-uncased"
 SETTINGS = [
     {"experiment_id": "FT01", "learning_rate": 2e-5, "epochs": 2},
     {"experiment_id": "FT02", "learning_rate": 3e-5, "epochs": 3},
 ]
-COMMON = {"checkpoint": CHECKPOINT, "max_length": 384, "batch_size": 16, "seed": 0,
+COMMON = {"checkpoint": CHECKPOINT, "max_length": 256, "batch_size": 8, "seed": 0,
           "weight_decay": 0.01, "warmup_ratio": 0.1, "gradient_accumulation_steps": 1,
           "max_grad_norm": 1.0, "gradient_checkpointing": True,
           "optimizer": "adamw_torch", "lr_scheduler_type": "linear"}
 
 
+# === [DIAPO 23 - Paso 2] Tokenizador WordPiece y Dataset (solo tokens y etiquetas) ===
 class TextDataset:
     """Solo contiene tokens y etiquetas; IDs, URL y categorías en texto quedan fuera de X"""
     def __init__(self, frame, tokenizer, max_length):
@@ -70,11 +72,12 @@ def medir_longitudes(frame, tokenizer, max_length):
     return np.asarray(lengths, dtype=int)
 
 
-def crear_trainer(root, frame, mapping, tokenizer, base, config, job_name, eval_frame=None):
+def crear_trainer(root, frame, mapping, tokenizer, base, config, job_name):
     """Construye un BERT nuevo; los pesos de FT01 no se transfieren a FT02"""
     torch = exigir_gpu()
     from transformers import AutoModelForSequenceClassification, TrainingArguments, Trainer, DataCollatorWithPadding, set_seed
-    set_seed(config["seed"])
+    # === [DIAPO 23 - Pasos 3 y 4] BERT Base Uncased (12 capas) + Cabeza de 10 categorías ===
+    set_seed(config["seed"])  # === [DIAPO 25] Reproducibilidad (semilla fija 0) ===
     model = AutoModelForSequenceClassification.from_pretrained(
         base["checkpoint"], revision=base["revision"], num_labels=len(mapping["label2id"]),
         label2id=mapping["label2id"], id2label={int(k): v for k, v in mapping["id2label"].items()},
@@ -85,39 +88,20 @@ def crear_trainer(root, frame, mapping, tokenizer, base, config, job_name, eval_
     if marker.exists() and leer_json(marker) != config:
         raise ValueError("El checkpoint temporal corresponde a otra configuración; usa una carpeta de trabajo nueva")
     guardar_json(config, marker)
-    use_eval = eval_frame is not None
-    label_ids = list(range(len(mapping["label2id"])))
-
-    def compute_metrics(eval_pred):
-        preds = np.argmax(eval_pred.predictions, axis=-1)
-        return metricas_clasificacion(eval_pred.label_ids, preds, label_ids)
-
-    num_epochs = config.get("effective_epochs", config["epochs"]) if not use_eval else config["epochs"]
+    # === [DIAPO 25] Hiperparámetros en Trainer (LR bajo vs. catastrophic forgetting, épocas, batch, AdamW) ===
     args = TrainingArguments(
-        output_dir=str(job), num_train_epochs=num_epochs, learning_rate=config["learning_rate"],
+        output_dir=str(job), num_train_epochs=config["epochs"], learning_rate=config["learning_rate"],
         per_device_train_batch_size=config["batch_size"], per_device_eval_batch_size=config["batch_size"],
         gradient_accumulation_steps=config["gradient_accumulation_steps"],
         weight_decay=config["weight_decay"], warmup_ratio=config["warmup_ratio"],
         max_grad_norm=config["max_grad_norm"], lr_scheduler_type=config["lr_scheduler_type"], optim=config["optimizer"],
         gradient_checkpointing=config["gradient_checkpointing"], fp16=True,
-        seed=config["seed"], data_seed=config["seed"],
-        eval_strategy="epoch" if use_eval else "no",
-        save_strategy="epoch",
-        save_total_limit=2 if use_eval else 1,
-        save_safetensors=True,
-        load_best_model_at_end=use_eval,
-        metric_for_best_model="macro_f1" if use_eval else None,
-        greater_is_better=True if use_eval else None,
+        seed=config["seed"], data_seed=config["seed"], eval_strategy="no", save_strategy="epoch",
+        save_total_limit=1, save_safetensors=True, load_best_model_at_end=False,
         logging_steps=50, report_to=[], dataloader_num_workers=0,
     )
-    trainer = Trainer(
-        model=model, args=args,
-        train_dataset=TextDataset(frame, tokenizer, config["max_length"]),
-        eval_dataset=TextDataset(eval_frame, tokenizer, config["max_length"]) if use_eval else None,
-        compute_metrics=compute_metrics if use_eval else None,
-        data_collator=DataCollatorWithPadding(tokenizer, pad_to_multiple_of=8),
-        processing_class=tokenizer,
-    )
+    trainer = Trainer(model=model, args=args, train_dataset=TextDataset(frame, tokenizer, config["max_length"]),
+                      data_collator=DataCollatorWithPadding(tokenizer, pad_to_multiple_of=8), processing_class=tokenizer)
     return trainer, job
 
 
@@ -137,6 +121,7 @@ def limpiar_job(root, job):
     shutil.rmtree(job)
 
 
+# === [DIAPO 24] Entrenamiento FT01 vs. FT02 en Train (4,645) y selección en Dev (996) ===
 def probar_configuraciones(root, common=None):
     """Entrena en 4,645 noticias y selecciona exclusivamente con las 996 de dev"""
     torch = exigir_gpu()
@@ -174,25 +159,9 @@ def probar_configuraciones(root, common=None):
             print("Ya terminado:", saved.experiment_id)
             continue
         start = time.perf_counter()
-        trainer, job = crear_trainer(root, train, mapping, tokenizer, base, config, setting["experiment_id"], eval_frame=dev)
+        trainer, job = crear_trainer(root, train, mapping, tokenizer, base, config, setting["experiment_id"])
         ajustar(trainer, job)
-        epoch_rows = [
-            {"experiment_id": setting["experiment_id"], "epoch": float(entry["epoch"]),
-             "eval_loss": float(entry.get("eval_loss", np.nan)),
-             "eval_accuracy": float(entry.get("eval_accuracy", np.nan)),
-             "eval_macro_precision": float(entry.get("eval_macro_precision", np.nan)),
-             "eval_macro_recall": float(entry.get("eval_macro_recall", np.nan)),
-             "eval_macro_f1": float(entry["eval_macro_f1"])}
-            for entry in trainer.state.log_history if "eval_macro_f1" in entry
-        ]
-        if epoch_rows:
-            epoch_df = pd.DataFrame(epoch_rows)
-            guardar_tsv(epoch_df, out / f"dev_history_{setting['experiment_id']}.tsv")
-            best_row = epoch_df.sort_values(["eval_macro_f1", "eval_accuracy", "epoch"], ascending=[False, False, True]).iloc[0]
-            best_epoch = int(max(1, round(float(best_row["epoch"]))))
-        else:
-            best_epoch = int(config["epochs"])
-        # Esta predicción usa dev con el mejor checkpoint de época, nunca test; no actualiza pesos
+        # Esta predicción usa dev, nunca test; no actualiza pesos
         output = trainer.predict(TextDataset(dev, tokenizer, config["max_length"]))
         if not np.isfinite(output.predictions).all():
             raise ValueError("BERT produjo logits no finitos en dev")
@@ -203,8 +172,7 @@ def probar_configuraciones(root, common=None):
         guardar_json(config, out / f"configuration_{setting['experiment_id']}.json")
         metrics = guardar_fila(metrics, {"experiment_id": setting["experiment_id"], "model": "BERT", "split": "dev", **scores},
                               ["experiment_id", "split"], metric_path)
-        experiments = guardar_fila(experiments, {**config, "best_epoch": best_epoch,
-                                                 "dev_macro_f1": scores["macro_f1"], "dev_accuracy": scores["accuracy"],
+        experiments = guardar_fila(experiments, {**config, "dev_macro_f1": scores["macro_f1"], "dev_accuracy": scores["accuracy"],
                                                  "selected": "no", "seconds": time.perf_counter()-start}, ["experiment_id"], experiment_path)
         del trainer, output
         gc.collect()
@@ -212,19 +180,19 @@ def probar_configuraciones(root, common=None):
         limpiar_job(root, job)
     if len(experiments) != 2:
         raise ValueError("Faltan las dos configuraciones completas")
+    # === [DIAPO 25] Criterio de selección: Macro-F1 en Dev (luego accuracy e ID) ===
     experiments = experiments.sort_values(["dev_macro_f1", "dev_accuracy", "experiment_id"], ascending=[False, False, True])
     selected_id = experiments.iloc[0].experiment_id
-    selected_best_epoch = int(experiments.iloc[0]["best_epoch"]) if "best_epoch" in experiments.columns else int(experiments.iloc[0]["epochs"])
     experiments["selected"] = np.where(experiments.experiment_id.eq(selected_id), "yes", "no")
     guardar_tsv(experiments, experiment_path)
     chosen = leer_json(out / f"configuration_{selected_id}.json")
-    chosen["effective_epochs"] = selected_best_epoch
     guardar_json(chosen, out / "selected_configuration.json")
-    guardar_json({**entorno(), "gpu": torch.cuda.get_device_name(0), "selection": "best-epoch dev macro-F1, then dev accuracy, then experiment ID",
+    guardar_json({**entorno(), "gpu": torch.cuda.get_device_name(0), "selection": "final-epoch dev macro-F1, then dev accuracy, then experiment ID",
                   "training_documents": len(train), "dev_documents": len(dev), "test_used_for_selection": False}, out / "experiment_environment.json")
     return experiments
 
 
+# === [DIAPO 24] Reajuste del ganador sobre Train + Dev (5,641) antes de Test ===
 def reentrenar_final(root):
     """Reinicializa BERT y ajusta train+dev con la configuración ganadora fija"""
     torch = exigir_gpu()
@@ -295,6 +263,7 @@ def predecir_textos(texts, model, tokenizer, config, device):
     return predicted, confidences
 
 
+# === [DIAPO 24 y 26] Evaluación única (prueba ciega) sobre las 996 noticias de Test ===
 def evaluar_test(root):
     """Predice test una sola vez; reabrir la celda reutiliza las predicciones guardadas"""
     from sklearn.metrics import classification_report, confusion_matrix
@@ -321,17 +290,12 @@ def evaluar_test(root):
         model, tokenizer, _, device = cargar_predictor(root)
         # Único acceso a los textos test para inferencia, una vez cerrada la selección
         lengths = medir_longitudes(test, tokenizer, config["max_length"])
-        inf_start = time.perf_counter()
         labels, confidence = predecir_textos(test.text.tolist(), model, tokenizer, config, device)
-        inf_seconds = time.perf_counter() - inf_start
         predictions = pd.DataFrame({"document_id": test.document_id.to_numpy(), "gold_label": test.category.to_numpy(),
                                      "predicted_label": labels, "split": "test", "model": "BERT",
                                      "experiment_id": config["experiment_id"]})
         guardar_tsv(pd.DataFrame({"document_id": test.document_id, "tokens": lengths}), token_path)
         guardar_tsv(pd.DataFrame({"document_id": test.document_id, "softmax_score": confidence}), out / "test_prediction_scores.tsv")
-        guardar_json({"documents": len(test), "inference_seconds": inf_seconds,
-                      "ms_per_document": 1000.0 * inf_seconds / max(1, len(test)),
-                      "device": str(device)}, out / "test_inference_timing.json")
         # Se guarda inmediatamente; las siguientes operaciones solo analizan resultados fijos
         guardar_tsv(predictions, path)
         del model
@@ -343,52 +307,24 @@ def evaluar_test(root):
                           ["experiment_id", "split"], out / "classification_metrics.tsv")
     report = classification_report(predictions.gold_label, predictions.predicted_label, labels=labels, output_dict=True, zero_division=0)
     guardar_tsv(pd.DataFrame([{"category": label, **report[label]} for label in labels]), out / "class_metrics.tsv")
+    # === [DIAPO 26] Matriz de confusión en Test y comparación pareada por ID vs. Fase II ===
     matrix = confusion_matrix(predictions.gold_label, predictions.predicted_label, labels=labels)
     guardar_tsv(pd.DataFrame(matrix, columns=labels).assign(gold_label=labels)[["gold_label"]+labels], out / "confusion_matrix.tsv")
-
-    def _dibujar_matriz(ax, mat, title, fmt):
-        ax.imshow(mat, cmap="Blues", vmin=0, vmax=1 if fmt == ".2f" else None)
-        ax.set_xticks(range(len(labels)), labels=labels, rotation=65, ha="right")
-        ax.set_yticks(range(len(labels)), labels=labels)
-        ax.set_xlabel("Categoría predicha"); ax.set_ylabel("Categoría real"); ax.set_title(title)
-        thresh = 0.5 if fmt == ".2f" else mat.max() / 2
-        for i in range(len(labels)):
-            for j in range(len(labels)):
-                text_val = f"{mat[i, j]:{fmt}}"
-                ax.text(j, i, text_val, ha="center", va="center", fontsize=8,
-                        color="white" if mat[i, j] > thresh else "black")
-
     fig, ax = plt.subplots(figsize=(10, 8))
-    _dibujar_matriz(ax, matrix, "Matriz de confusión BERT (conteos)", "d")
+    ax.imshow(matrix, cmap="Blues")
+    ax.set_xticks(range(len(labels)), labels=labels, rotation=65, ha="right")
+    ax.set_yticks(range(len(labels)), labels=labels)
+    ax.set_xlabel("Categoría predicha"); ax.set_ylabel("Categoría real")
+    for i in range(len(labels)):
+        for j in range(len(labels)):
+            ax.text(j, i, str(matrix[i, j]), ha="center", va="center", fontsize=8,
+                    color="white" if matrix[i,j] > matrix.max()/2 else "black")
     fig.tight_layout(); fig.savefig(out / "confusion_matrix.png", dpi=160); plt.close(fig)
-
-    matrix_norm = confusion_matrix(predictions.gold_label, predictions.predicted_label, labels=labels, normalize="true")
-    fig, ax = plt.subplots(figsize=(10, 8))
-    _dibujar_matriz(ax, matrix_norm, "Matriz de confusión BERT (normalizada por fila)", ".2f")
-    fig.tight_layout(); fig.savefig(out / "confusion_matrix_normalized.png", dpi=160); plt.close(fig)
-
     # Comparación pareada por ID, nunca por la posición de las filas de dos archivos
     baseline = leer_tsv(root / "datos/baseline_classification_predictions.tsv")
     paired = predictions.merge(baseline[["document_id", "gold_label", "predicted_label"]], on="document_id", validate="one_to_one", suffixes=("", "_baseline"))
     if len(paired) != 996 or not paired.gold_label.eq(paired.gold_label_baseline).all():
         raise ValueError("No coinciden las 996 etiquetas test del baseline")
-    base_report = classification_report(paired.gold_label, paired.predicted_label_baseline, labels=labels, output_dict=True, zero_division=0)
-    class_comp = pd.DataFrame([
-        {"category": label, "support": int(report[label]["support"]),
-         "stage2_precision": float(base_report[label]["precision"]), "stage2_recall": float(base_report[label]["recall"]),
-         "stage2_f1": float(base_report[label]["f1-score"]),
-         "bert_precision": float(report[label]["precision"]), "bert_recall": float(report[label]["recall"]),
-         "bert_f1": float(report[label]["f1-score"]),
-         "delta_f1": float(report[label]["f1-score"] - base_report[label]["f1-score"])}
-        for label in labels
-    ])
-    guardar_tsv(class_comp, out / "class_comparison.tsv")
-
-    base_norm = confusion_matrix(paired.gold_label, paired.predicted_label_baseline, labels=labels, normalize="true")
-    fig, axes = plt.subplots(1, 2, figsize=(19, 8))
-    _dibujar_matriz(axes[0], base_norm, "Fase II (LogisticRegression) — normalizada", ".2f")
-    _dibujar_matriz(axes[1], matrix_norm, "Fase III (BERT) — normalizada", ".2f")
-    fig.tight_layout(); fig.savefig(out / "confusion_matrix_comparison.png", dpi=160); plt.close(fig)
     base_correct = paired.predicted_label_baseline.eq(paired.gold_label)
     bert_correct = paired.predicted_label.eq(paired.gold_label)
     paired["outcome"] = np.select([~base_correct & bert_correct, base_correct & ~bert_correct, base_correct & bert_correct],
@@ -420,78 +356,3 @@ def evaluar_test(root):
                   "outcomes": paired.outcome.value_counts().to_dict(), "human_error_explanations_pending": True,
                   "note": "Si no hay mejora o empeoramiento, declararlo; no inventar casos. Softmax no es confianza calibrada"}, out / "analysis_status.json")
     return metrics, paired.outcome.value_counts()
-
-
-def _atribucion_gradiente_texto(text, target_label_id, model, tokenizer, max_length, device):
-    """Atribución local Gradient × Input para un texto y una clase objetivo (post-hoc)"""
-    import torch
-    encoded = tokenizer(text, truncation=True, max_length=max_length, return_tensors="pt")
-    inputs = {k: v.to(device) for k, v in encoded.items()}
-    tokens = tokenizer.convert_ids_to_tokens(inputs["input_ids"][0].tolist())
-    with torch.enable_grad():
-        embeddings = model.get_input_embeddings()(inputs["input_ids"]).detach().requires_grad_(True)
-        kwargs = {k: v for k, v in inputs.items() if k != "input_ids"}
-        outputs = model(inputs_embeds=embeddings, **kwargs)
-        score = outputs.logits[0, int(target_label_id)]
-        grad, = torch.autograd.grad(score, embeddings)
-        signed = (grad * embeddings).sum(dim=-1)[0].detach().cpu().numpy()
-    # Agrupa subpalabras WordPiece (##) en palabras legibles y excluye tokens especiales
-    special = set(tokenizer.all_special_tokens)
-    words, scores = [], []
-    for tok, val in zip(tokens, signed):
-        if tok in special:
-            continue
-        if tok.startswith("##") and words:
-            words[-1] = words[-1] + tok[2:]
-            scores[-1] += float(val)
-        else:
-            words.append(tok)
-            scores.append(float(val))
-    total_abs = sum(abs(s) for s in scores) or 1e-12
-    pairs = [(w, s, abs(s) / total_abs) for w, s in zip(words, scores)]
-    pos = sorted([p for p in pairs if p[1] > 0], key=lambda x: -x[1])[:5]
-    neg = sorted([p for p in pairs if p[1] < 0], key=lambda x: x[1])[:5]
-    pos_str = "; ".join(f"{w} ({s:+.3f}, {n:.2%})" for w, s, n in pos)
-    neg_str = "; ".join(f"{w} ({s:+.3f}, {n:.2%})" for w, s, n in neg)
-    return pos_str, neg_str
-
-
-def explicar_errores_gradiente(root, max_paired=3):
-    """Inspección post-hoc con Gradient × Input sobre errores representativos y casos pareados"""
-    import torch
-    root = Path(root)
-    out = root / "resultados/bert"
-    errors = leer_tsv(out / "error_analysis_test.tsv")
-    paired = leer_tsv(out / "baseline_bert_cases.tsv")
-    cases = []
-    for _, row in errors.iterrows():
-        cases.append(("error_representativo", row))
-    for outcome in ["mejora", "empeora"]:
-        sub = paired[paired.outcome.eq(outcome)].head(max_paired)
-        for _, row in sub.iterrows():
-            cases.append((outcome, row))
-    model, tokenizer, config, device = cargar_predictor(root)
-    label2id = {v: int(k) for k, v in model.config.id2label.items()}
-    rows = []
-    for group, row in cases:
-        pred_label = row["predicted_label"]
-        pos_str, neg_str = _atribucion_gradiente_texto(
-            row["text"], label2id[pred_label], model, tokenizer, config["max_length"], device
-        )
-        rows.append({
-            "document_id": row["document_id"],
-            "group": group,
-            "gold_label": row["gold_label"],
-            "predicted_label": pred_label,
-            "baseline_label": row.get("predicted_label_baseline", ""),
-            "top_positive_tokens_for_pred": pos_str,
-            "top_negative_tokens_for_pred": neg_str,
-            "note": "Atribución local Gradient × Input sobre el logit predicho; apoyo descriptivo, no prueba causal",
-        })
-    result = pd.DataFrame(rows)
-    guardar_tsv(result, out / "gradient_input_attributions.tsv")
-    del model
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-    return result

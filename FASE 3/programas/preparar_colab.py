@@ -37,6 +37,7 @@ def preparar():
         raise ValueError("Se requieren diez categorías")
     label2id = {label: i for i, label in enumerate(categories)}
     corpus["label_id"] = corpus.category.map(label2id)
+    # === [DIAPO 23 - Paso 1] Entrada combinada: título + descripción originales ===
     # BERT recibe texto original, no el texto normalizado ni las matrices TF-IDF
     corpus["text"] = (corpus.title + " " + corpus.description).str.strip()
     if corpus.text.str.strip().eq("").any():

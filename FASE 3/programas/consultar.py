@@ -39,6 +39,7 @@ class Aplicacion:
         """Usa description o el campo fijado antes del benchmark, sin filtrar por categoría"""
         if not query.strip():
             raise ValueError("La consulta está vacía")
+        # === [DIAPO 21 - Celda 6] Búsqueda semántica por similitud coseno (índice + consulta) ===
         if method == "semantico":
             from sentence_transformers import SentenceTransformer
             if self.semantic is None:

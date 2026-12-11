@@ -19,7 +19,7 @@ flowchart TD
     S[Entradas actuales: 6,637 noticias] --> P[Validar IDs, categorías, splits y líneas base]
     P --> Z[datos_fase3.zip: datos y código portable]
     Z --> A1[Colab A: descripción original]
-    A1 --> A2[MPNet fijo: documentos con chunking L2 y consultas]
+    A1 --> A2[MiniLM fijo: documentos y consultas a vectores]
     A2 --> A3[Coseno y Top-10 para las 15 consultas]
     A3 --> A4[Evaluador de Fase I: comparación, diferencias y casos]
     A4 --> AZ[resultados_embeddings.zip]
@@ -83,19 +83,15 @@ Si cambia una configuración después de empezar, usar otra
 
 ## Rama A: embeddings
 
-`sentence-transformers/all-mpnet-base-v2` recibe la descripción original,
-sin stop words eliminadas ni lematización, y produce vectores de 768
+`sentence-transformers/all-MiniLM-L6-v2` recibe la descripción original,
+sin stop words eliminadas ni lematización, y produce vectores de 384
 componentes. Se codifican documentos y consultas con el mismo encoder,
-sin fine-tuning, longitud máxima 384 y batch 32. Las descripciones que
-superan 384 tokens (~1.6% del corpus) se dividen en ventanas solapadas
-(solapamiento de 64 tokens) y sus vectores se promedian con renormalización
-L2. Los vectores L2 permiten calcular coseno por producto punto. Se guarda
-la revisión exacta del modelo.
+sin fine-tuning, longitud máxima 256 y batch 32. Los vectores L2 permiten
+calcular coseno por producto punto. Se guarda la revisión exacta del modelo.
 
 Las 71 descripciones vacías conservan su fila y un vector cero, y se
-excluyen del ranking semántico; no se sustituyen por títulos. Se registra
-el número de chunks usados por documento. Se devuelve un Top-10 distinto
-por consulta.
+excluyen del ranking semántico; no se sustituyen por títulos. Las
+truncadas se cuentan. Se devuelve un Top-10 distinto por consulta.
 
 Se conserva el campo y la referencia léxica; no se selecciona un encoder o
 campo después de ver el benchmark. Se comparan métricas por consulta,
@@ -120,30 +116,26 @@ Las explicaciones de casos se marcan como pendientes de revisión humana.
 `google-bert/bert-base-uncased` tiene una cabeza de diez clases y se
 ajustan sus pesos. Entrada = título + espacio + descripción originales;
 la categoría es únicamente y. No usa matrices TF-IDF ni el filtro DOI de
-clustering. Tokenización WordPiece con max_length=384 y padding dinámico.
+clustering. Tokenización WordPiece con max_length=256 y padding dinámico.
 
 | Experimento | Learning rate | Épocas | Batch | Semilla |
 | --- | --- | --- | --- | --- |
-| FT01 | 2e-5 | 2 | 16 | 0 |
-| FT02 | 3e-5 | 3 | 16 | 0 |
+| FT01 | 2e-5 | 2 | 8 | 0 |
+| FT02 | 3e-5 | 3 | 8 | 0 |
 
 Los dos comienzan desde el mismo checkpoint base, sin continuar uno desde
 el otro. AdamW, weight_decay=0.01, warmup_ratio=0.1, scheduler lineal,
 fp16 y gradient checkpointing. Este último reduce memoria y es distinto
 de los checkpoints de recuperación por época. Si falta memoria, fijar
-batch 8 o 4 antes de ambos ajustes en una carpeta de trabajo nueva; no
+batch 4 antes de ambos ajustes en una carpeta de trabajo nueva; no
 recortar documentos ni omitir FT02.
 
-Se evalúa `dev` al final de cada época (`eval_strategy="epoch"`,
-`load_best_model_at_end=True` por `dev` Macro-F1) y se guarda el historial
-por época (`dev_history_FT01.tsv` / `dev_history_FT02.tsv`). Se selecciona
-la configuración ganadora por dev Macro-F1; desempates por dev accuracy e
-ID. Solo una fila se marca selected=yes. No se consulta test. Tras fijar
-la configuración y su mejor época (`effective_epochs`), BERT se reinicializa
+Se compara el dev Macro-F1 al final de las épocas especificadas;
+desempates por dev accuracy e ID. Solo una fila se marca selected=yes.
+No se consulta test. Tras fijar la configuración, BERT se reinicializa
 y se ajusta con train+dev (5,641 noticias), igualando el alcance del ajuste
 final tradicional. Se guardan pesos y tokenizador. Test se predice una sola
-vez (registrando también tiempo de inferencia); repetir la celda reutiliza
-las predicciones guardadas sin reajustar.
+vez; repetir la celda reutiliza las predicciones guardadas sin reajustar.
 
 Descarga: `resultados_bert.zip`, con `resultados/bert/` y
 `modelos/bert_final/`. Incluye:
@@ -151,11 +143,9 @@ Descarga: `resultados_bert.zip`, con `resultados/bert/` y
 - `fine_tuning_experiments.tsv`: dos ajustes documentados y un seleccionado
 - `classification_predictions.tsv`: solo las 996 predicciones test finales
 - `classification_metrics.tsv`: dos filas dev y una test
-- `class_comparison.tsv`: F1, precisión y recall por clase (Fase II vs. BERT)
-- Matrices de confusión (conteos, normalizada y comparativa lado a lado)
-- `test_inference_timing.json` y `dev_history_FT01.tsv` / `dev_history_FT02.tsv`
-- Diferencias globales, resultados pareados por ID, todos los errores,
-  cinco representativos y atribución post-hoc `gradient_input_attributions.tsv`
+- Métricas por clase, matriz de confusión TSV/PNG y comparación con Fase II
+- Diferencias globales, resultados pareados por ID, todos los errores y
+  cinco representativos cuando existan, con evidencia y explicación pendiente
 - Configuración seleccionada, cobertura del ajuste, truncamiento,
   dispositivo, versiones, tiempos, pesos finales y tokenizador
 
@@ -217,7 +207,7 @@ No se generan conclusiones ficticias en lugar de esa revisión.
 ## Documentación técnica
 
 - Consigna local: `Recursos/01_news_Stage_III.pdf`
-- [MPNet](https://huggingface.co/sentence-transformers/all-mpnet-base-v2)
+- [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
 - [BERT](https://huggingface.co/google-bert/bert-base-uncased)
 - [Clasificación con Transformers 4.57.1](https://huggingface.co/docs/transformers/v4.57.1/en/tasks/sequence_classification)
 - [Recursos y límites de Colab](https://research.google.com/colaboratory/faq.html)
